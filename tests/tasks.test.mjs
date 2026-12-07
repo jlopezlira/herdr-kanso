@@ -725,20 +725,31 @@ test("An ended agent's step written before its session was known joins that sess
   }
 });
 
-test("Earlier shows twenty plans at a time and opens the rest on a press.", async (t) => {
+test("Earlier shows a page of plans and turns to the next and back.", async (t) => {
   const { db, id } = await shopKdb(t);
-  await writeEndedPlans(db, id, 40);
-  const { page, click } = await startTasks(db, { spaces: activeSpace(shop) });
-  const more = "tasks-earlier-more";
+  await writeEndedPlans(db, id, 30);
+  const { page, click } = await shopTasks(db);
   const subjects = () => endedRows(page()).map((plan) => texts(plan)[0]);
-  const expected = Array.from({ length: 40 }, (_, i) => `Earlier plan ${40 - i}`);
+  const expected = Array.from({ length: 30 }, (_, i) => `Earlier plan ${30 - i}`);
+  const turn = (words) => click(find(page(), (el) => el.tag?.startsWith("tasks-turn-") && texts(el).includes(words)).tag);
 
   click(EARLIER);
   assert.deepEqual(subjects(), expected.slice(0, 20));
-  assert.deepEqual(wordsAt(page(), more), ["20 more plans"]);
-  click(more);
-  assert.deepEqual(subjects(), expected);
-  assert.equal(control(page(), more), null);
+  turn("Show next 10");
+  assert.deepEqual(subjects(), expected.slice(20));
+  turn("Show previous 20");
+  assert.deepEqual(subjects(), expected.slice(0, 20));
+});
+
+test("Opening every earlier plan draws no more rows than a page.", async (t) => {
+  const { db, id } = await shopKdb(t);
+  await writeEndedPlans(db, id, 20, 13);
+  const tasks = await shopTasks(db);
+  const { page, click } = tasks;
+  click(EARLIER);
+  for (const plan of endedRows(page())) if (control(page(), plan.tag)) click(plan.tag);
+  await tasks.drain();
+  assert.equal(all(page(), ({ tag }) => /^tasks-(step|ended)-/.test(tag ?? "")).length, 20);
 });
 
 test("Tasks puts a step created before a terminal was reused under the ended agent without the working mark.", async (t) => {

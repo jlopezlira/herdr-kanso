@@ -16,7 +16,8 @@ import { currentSteps, endedPlans, endedSteps } from "./todo-sql.js";
 
 
 const NEXT_SHOWN = 3;
-const EARLIER_SHOWN = 20;
+const ROWS_SHOWN = 20;
+const ROWS_LEAST = 5;
 const seconds = (ms) => Math.floor(ms / 1000);
 const CHUNK = 20;
 const chunked = (list) => [...Map.groupBy(list, (item) => item.on)].flatMap(([on, mine]) =>
@@ -43,6 +44,8 @@ export class Tasks {
     this.past = [];
     this.steps = {};
     this.kept = {};
+    this.clears = 0;
+    this.pages = {};
     this.timer = cx.timer;
     this.remote = {};
     this.agentsOn = {};
@@ -262,13 +265,32 @@ export class Tasks {
     cx.notify();
   }
 
-  showMore(key, count, cx) {
-    this.more = { ...this.more, [key]: count };
+  turnTo(key, start, cx) {
+    this.pages = { ...this.pages, [key]: start };
     cx.notify();
   }
 
-  planBlock(plan, c, now, place) {
-    const key = `${plan.on}:${plan.by ?? ""}:${plan.gone ? "gone" : ""}`;
+  paged(key, items, draw, c, size) {
+    const wanted = Math.min(this.pages[key] ?? 0, Math.max(0, items.length - 1));
+    const start = wanted - (wanted % size), end = start + size;
+    const turn = (name, to) => row(`tasks-turn-${key}-${to}`, c, { name, icon: to < start ? "chevron-up" : "chevron-down", onClick: (cx) => this.turnTo(key, to, cx) });
+    return [
+      ...(start > 0 ? [turn(`Show previous ${size}`, start - size)] : []),
+      ...items.slice(start, end).map(draw),
+      ...(items.length > end ? [turn(`Show next ${Math.min(size, items.length - end)}`, end)] : []),
+    ];
+  }
+
+  planKey(plan) { return `${plan.on}:${plan.by ?? ""}:${plan.gone ? "gone" : ""}`; }
+
+  rowsEach(plans, place) {
+    const keys = plans.map((plan) => `${place}|${this.planKey(plan)}`);
+    const lists = keys.filter((key) => !this.folded(key)).length + keys.filter((key) => this.more[key]).length + Number(Boolean(this.ended[`${place}|earlier`]));
+    return Math.max(ROWS_LEAST, Math.floor(ROWS_SHOWN / Math.max(1, lists)));
+  }
+
+  planBlock(plan, c, now, place, size) {
+    const key = this.planKey(plan);
     const kept = `${place}|${key}`;
     const done = plan.steps.filter((s) => stepState(s) === "done");
     const open = plan.steps.filter((s) => stepState(s) !== "done");
@@ -276,20 +298,21 @@ export class Tasks {
     const lead = started[0] ?? open[0];
     const rest = open.filter((s) => s !== lead);
     const more = Boolean(this.more[kept]);
-    const shown = more ? rest : rest.slice(0, NEXT_SHOWN);
+    const next = rest.slice(0, NEXT_SHOWN);
+    const hidden = rest.length - next.length;
     const folded = this.folded(kept);
     const progress = `${done.length} of ${plan.steps.length} done`;
-    const opened = (s) => ({ open: Boolean(this.opened[s.id]) });
+    const draw = (s) => this.stepRow(s, c, now, plan.gone, { open: Boolean(this.opened[s.id]) });
     const extra = rest.length > NEXT_SHOWN
-      ? [row(`tasks-more-${key}`, c, { name: more ? "Fewer steps" : `${rest.length - shown.length} more ${rest.length - shown.length === 1 ? "step" : "steps"}`, level: 0, open: more, onClick: (cx) => this.toggle("more", kept, cx) })]
+      ? [row(`tasks-more-${key}`, c, { name: more ? "Fewer steps" : `${hidden} more ${hidden === 1 ? "step" : "steps"}`, level: 0, open: more, onClick: (cx) => this.toggle("more", kept, cx) })]
       : [];
     return v_flex().w_full().gap(G.sm)
       .child(this.agentHeader(plan, c, progress))
       .children(lead ? [this.stepRow(lead, c, now, plan.gone, { lead: true })] : [])
-      .children(shown.map((s) => this.stepRow(s, c, now, plan.gone, opened(s))))
+      .children(more ? this.paged(`${kept}|rest`, rest, draw, c, size) : next.map(draw))
       .children(extra)
       .children(done.length ? [row(`tasks-done-${key}`, c, { name: DONE, level: 0, open: !folded, chip: String(done.length), onClick: (cx) => this.fold(kept, cx) })] : [])
-      .children(folded ? [] : done.map((s) => this.stepRow(s, c, now, plan.gone, opened(s))));
+      .children(folded ? [] : this.paged(`${kept}|done`, done, draw, c, size));
   }
 
   agentHeader(plan, c, progress) {
@@ -308,39 +331,31 @@ export class Tasks {
     cx.spawn((cx) => this.readSteps(cx));
   }
 
-  endedSteps(steps, c, now) {
-    if (steps === undefined) return [this.skeleton(c)];
-    if (steps === null) return [stateBlock("tasks-steps-unread", c, { text: "Could not read these steps" })];
-    return steps.map((s) => this.stepRow(s, c, now, true, { open: Boolean(this.opened[s.id]) }));
-  }
-
-  endedPlan(plan, c, now) {
+  endedRows(plan, c, now) {
     const key = this.endedKey(plan);
-    const open = Boolean(this.ended[key]);
-    return v_flex().w_full().gap(G.xs)
-      .child(row(`tasks-ended-${key}`, c, {
-        name: plan.agent || plan.subject, second: plan.agent ? plan.subject : null, level: 0, open, meta: ageOf(plan.last, now),
-        chip: plan.done === plan.total ? "Done" : `Stopped at ${plan.done} of ${plan.total}`,
-        onClick: (cx) => this.toggleEnded(key, cx),
-      }))
-      .children(open ? this.endedSteps(this.steps[key], c, now) : []);
+    const open = Boolean(this.ended[key]), steps = this.steps[key];
+    const header = () => row(`tasks-ended-${key}`, c, {
+      name: plan.agent || plan.subject, second: plan.agent ? plan.subject : null, level: 0, open, meta: ageOf(plan.last, now),
+      chip: plan.done === plan.total ? "Done" : `Stopped at ${plan.done} of ${plan.total}`,
+      onClick: (cx) => this.toggleEnded(key, cx),
+    });
+    if (!open) return [header];
+    if (!steps) return [header, () => (steps === null ? stateBlock(`tasks-unread-${key}`, c, { text: "Could not read these steps" }) : this.skeleton(c))];
+    return [header, ...steps.map((s) => () => this.stepRow(s, c, now, true, { open: Boolean(this.opened[s.id]) }))];
   }
 
-  earlierBlock(ended, c, now, place) {
+  earlierBlock(ended, c, now, place, size) {
     const key = `${place}|earlier`;
     const open = Boolean(this.ended[key]);
     const cleared = this.cleared?.place === place ? this.cleared : null;
     if (!ended.length && !cleared) return div();
-    const shown = open ? ended.slice(0, Number(this.more[key]) || EARLIER_SHOWN) : [];
-    const left = open ? Math.min(EARLIER_SHOWN, ended.length - shown.length) : 0;
     return v_flex().w_full().gap(G.sm)
       .children(ended.length ? [row("tasks-earlier", c, {
         name: "Earlier", level: 0, open, chip: String(ended.length),
         action: open ? { label: "Clear", kind: "quiet", onClick: (cx) => this.clear(ended, place, cx) } : null,
         onClick: (cx) => this.toggleEnded(key, cx),
       })] : [])
-      .children(shown.map((plan) => this.endedPlan(plan, c, now)))
-      .children(left ? [row("tasks-earlier-more", c, { name: `${left} more ${left === 1 ? "plan" : "plans"}`, level: 0, open: false, onClick: (cx) => this.showMore(key, shown.length + left, cx) })] : [])
+      .children(open ? this.paged(key, ended.flatMap((plan) => this.endedRows(plan, c, now)), (draw) => draw(), c, size) : [])
       .children(cleared ? [row("tasks-cleared", c, {
         name: cleared.failed ? "Undo did not reach the to-do list" : `Cleared ${cleared.plans} earlier ${cleared.plans === 1 ? "plan" : "plans"}`,
         icon: cleared.failed ? null : "check", dimmed: !cleared.failed, busy: Boolean(cleared.undoing),
@@ -357,14 +372,18 @@ export class Tasks {
     });
   }
 
+  release(id) { this.kept = Object.fromEntries(Object.entries(this.kept).filter(([kept]) => kept !== String(id))); }
+
   clear(ended, place, cx) {
-    const id = Object.keys(this.kept).length;
+    const id = this.clears;
+    this.clears += 1;
+    if (this.cleared && !this.cleared.undoing) this.release(this.cleared.id);
     this.kept = { ...this.kept, [id]: [] };
     this.cleared = { place, plans: ended.length, id };
     this.past = this.past.filter((plan) => !ended.includes(plan));
     cx.notify();
     this.queued(cx, () => this.stepsIn(ended, async (db, rows) => {
-      this.kept = { ...this.kept, [id]: [...this.kept[id], ...rows] };
+      if (this.kept[id]) this.kept = { ...this.kept, [id]: [...this.kept[id], ...rows] };
       await db.sql([`DELETE FROM todos WHERE id IN (${rows.map((s) => q(s.id)).join(",")});`]);
     }));
   }
@@ -380,6 +399,7 @@ export class Tasks {
     const restore = (s) => `INSERT OR IGNORE INTO todos(${cols.join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`;
     this.queued(cx, async () => {
       const ok = await tryOrAsync(() => mapSeries(chunked(this.kept[id]), async ([on, some]) => (await this.dbOn(on)).sql(some.map(restore))));
+      if (ok || this.cleared?.id !== id) this.release(id);
       if (this.cleared?.id === id) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
     });
   }
@@ -435,13 +455,14 @@ export class Tasks {
     const plans = plansOf(this.withAgents(this.shownSteps(place)));
     const past = this.past.filter((plan) => plan.place === place);
     const listed = plans.length + past.length;
+    const size = this.rowsEach(plans, place);
     const machine = this.frontMachine(), unread = Boolean(machine) && this.unread[machine];
     const warned = unread ? [stateBlock("tasks-unread", c, { text: listed ? `Could not reach ${machine}; these steps may be out of date` : `Could not reach ${machine} to read its plans` })] : [];
     const body = !this.projects ? this.skeleton(c)
       : v_flex().w_full().gap(G.xl).children([
         ...warned,
-        ...plans.map((plan) => this.planBlock(plan, c, now, place)),
-        this.earlierBlock(past, c, now, place),
+        ...plans.map((plan) => this.planBlock(plan, c, now, place, size)),
+        this.earlierBlock(past, c, now, place, size),
         ...(unread && !listed ? [] : [this.emptyBlock(c, listed > 0)]),
       ]);
     return scrollPage("kanso-tasks", c, true, (column) => column

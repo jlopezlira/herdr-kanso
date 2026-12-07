@@ -27,7 +27,7 @@ the branch's rules.
 
 ### Fixed
 
-- Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered". Earlier lists 20 plans at a time and reads a plan's steps when you open it.
+- Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered". Long lists of plans and steps show a page at a time, and an earlier plan's steps are read when you open it.
 
 ## [4.2.0] - 2026-11-26
 
