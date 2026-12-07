@@ -10,12 +10,17 @@ import { emptyState, skeletonOf } from "./kit.js";
 import { scrollPage, pageHeader } from "./ui-page.js";
 import { kdbOn, seenAddress, q } from "./kdb.js";
 import { runTodo, todoOn, tellAgents, toldWords } from "./todo-switch.js";
-import { tryOrAsync } from "./pure.js";
-import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, TODOS, heldTodos, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
+import { mapSeries, tryOrAsync } from "./pure.js";
+import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
+import { currentSteps, endedPlans, endedSteps } from "./todo-sql.js";
 
 
 const NEXT_SHOWN = 3;
+const EARLIER_SHOWN = 20;
 const seconds = (ms) => Math.floor(ms / 1000);
+const CHUNK = 20;
+const chunked = (list) => [...Map.groupBy(list, (item) => item.on)].flatMap(([on, mine]) =>
+  Array.from({ length: Math.ceil(mine.length / CHUNK) }, (_, i) => [on, mine.slice(i * CHUNK, (i + 1) * CHUNK)]));
 
 export class Tasks {
   constructor(db) { this.db = db; }
@@ -35,6 +40,8 @@ export class Tasks {
     this.folds ??= {};
     this.projects = null;
     this.todos = [];
+    this.past = [];
+    this.steps = {};
     this.timer = cx.timer;
     this.remote = {};
     this.agentsOn = {};
@@ -78,8 +85,8 @@ export class Tasks {
     const active = spaces().find((s) => s.active);
     if (active?.folder && (active.machine || placeOf(null, active.folder) !== placeOf(null, home()))) return this.frontProject();
     const mine = this.spaceAgents();
-    const touched = (t) => Math.max(t.created ?? 0, t.started_at ?? 0, t.done_at ?? 0);
-    return this.todos.filter((t) => t.by && mine.has(seenAddress(t.by, t.on))).toSorted((a, b) => touched(b) - touched(a))[0]?.place ?? null;
+    const touched = (t) => Math.max(t.created ?? 0, t.started_at ?? 0, t.done_at ?? 0, t.last ?? 0);
+    return [...this.todos, ...this.past].filter((t) => t.by && mine.has(seenAddress(t.by, t.on))).toSorted((a, b) => touched(b) - touched(a))[0]?.place ?? null;
   }
 
   shownSteps(place = this.viewedPlace()) {
@@ -89,7 +96,7 @@ export class Tasks {
   frontProject() {
     const key = this.frontPlace();
     const holds = (place) => key === place || key.startsWith(`${place}/`);
-    const places = [...(this.projects ?? []).filter((p) => !p.auto).map((p) => placeOf(p.machine, p.folder)), ...this.todos.map((t) => t.place)];
+    const places = [...(this.projects ?? []).filter((p) => !p.auto).map((p) => placeOf(p.machine, p.folder)), ...[...this.todos, ...this.past].map((t) => t.place)];
     return places.filter(holds).toSorted((a, b) => b.length - a.length)[0] ?? key;
   }
 
@@ -133,23 +140,51 @@ export class Tasks {
     return this.remote[machine];
   }
 
-  async heldOn(machine) {
-    return (await tryOrAsync(async () => (await this.dbOn(machine)).read(heldTodos(q(machine))))) ?? null;
+  stepsOn(machine) {
+    return tryOrAsync(async () => {
+      const db = await this.dbOn(machine);
+      const [todos, past] = await Promise.all([currentSteps, endedPlans].map((sql) => db.read(sql(machine, terminals()))));
+      return { todos, past };
+    });
   }
 
   async read() {
-    const [projects, local] = await Promise.all([tryOrAsync(() => this.db.read(PROJECTS)), tryOrAsync(() => this.db.read(TODOS))]);
+    const [projects, here] = await Promise.all([tryOrAsync(() => this.db.read(PROJECTS)), this.stepsOn("")]);
     const nextProjects = withSpaces(projects ?? this.projects ?? [], spaces(), home());
     const machines = [...new Set(nextProjects.map((p) => p.machine).filter(Boolean))];
-    const held = await Promise.all(machines.map((m) => this.heldOn(m)));
-    const unread = Object.fromEntries(machines.map((m, i) => [m, !held[i]]));
-    const kept = machines.flatMap((m, i) => held[i] ?? this.todos.filter((t) => t.on === m));
-    const nextTodos = [...(local ?? this.todos.filter((t) => !t.on)), ...kept];
-    if (this.projects && JSON.stringify([nextProjects, unread]) === JSON.stringify([this.projects, this.unread]) && sameRows(nextTodos, this.todos)) return false;
+    const there = await Promise.all(machines.map((m) => this.stepsOn(m)));
+    const unread = Object.fromEntries(machines.map((m, i) => [m, !there[i]]));
+    const found = ["", ...machines].map((on, i) => [on, [here, ...there][i]]);
+    const kept = (field) => found.flatMap(([on, rows]) => rows?.[field] ?? this[field].filter((t) => t.on === on));
+    const todos = kept("todos"), past = kept("past");
+    if (this.projects && JSON.stringify([nextProjects, unread]) === JSON.stringify([this.projects, this.unread]) && sameRows(todos, this.todos) && sameRows(past, this.past)) return false;
     this.projects = withSpaces(nextProjects.filter((p) => !p.auto), spaces(), home());
-    this.todos = nextTodos;
+    this.todos = todos;
+    this.past = past;
     this.unread = unread;
     return true;
+  }
+
+  async stepsIn(plans, each) {
+    return (await mapSeries(chunked(plans), async ([on, some]) => {
+      const db = await this.dbOn(on);
+      const rows = await db.read(endedSteps(on, terminals(), some.map((plan) => plan.id)));
+      await each?.(db, rows);
+      return rows;
+    })).flat();
+  }
+
+  openPlans() {
+    const place = this.viewedPlace();
+    return this.ended[`${place}|earlier`] ? this.past.filter((plan) => plan.place === place && this.ended[this.endedKey(plan)]) : [];
+  }
+
+  async readSteps(cx) {
+    const missing = this.openPlans().filter((plan) => !this.steps[this.endedKey(plan)]);
+    if (!missing.length) return;
+    const found = await Promise.all(missing.map(async (plan) => [this.endedKey(plan), await tryOrAsync(() => this.stepsIn([plan]))]));
+    this.steps = { ...this.steps, ...Object.fromEntries(found) };
+    cx.notify();
   }
 
   load(cx) {
@@ -160,14 +195,14 @@ export class Tasks {
     cx.spawn(async (cx) => {
       try {
         if (await this.read()) cx.notify();
+        await this.readSteps(cx);
         await this.keepNames();
       } finally { this.loading = false; }
     });
   }
 
   async keepNames() {
-    const running = new Set(terminals().map((k) => k.address));
-    const live = plansOf(this.withAgents(this.todos.filter((t) => t.by && running.has(seenAddress(t.by, t.on))))).filter((plan) => !plan.gone)
+    const live = plansOf(this.withAgents(this.todos.filter((t) => t.by))).filter((plan) => !plan.gone)
       .map((plan) => ({ plan, name: this.agentName(plan), since: this.liveAt(plan.by, plan.on)?.created_ms }))
       .map((it) => ({ ...it, stale: it.plan.steps.filter((s) => s.by_name !== it.name || (s.by_since == null && it.since != null)) }))
       .map((it) => ({ ...it, key: `${it.plan.on}:${it.stale.map((s) => s.id).join(",")}` }))
@@ -185,22 +220,13 @@ export class Tasks {
   }
 
   withAgents(todos) {
-    const live = new Map(terminals().map((k) => [k.address, k]));
+    const running = new Map(terminals().map((k) => [k.address, k]));
     return todos.map((t) => {
-      const k = t.by ? live.get(seenAddress(t.by, t.on)) : null;
+      const k = t.by ? running.get(seenAddress(t.by, t.on)) : null;
       const since = k?.created_ms;
       const other = t.by_since != null && since != null ? Number(t.by_since) !== Number(since) : seconds(t.created) < seconds(since ?? 0);
       return { ...t, gone: Boolean(t.by) && (!k || other) };
     });
-  }
-
-  plansAt(place) {
-    const { todos } = this;
-    const running = terminals().map((k) => `${k.address}@${k.created_ms ?? ""}`).join(" ");
-    if (this.planned?.todos !== todos || this.planned.place !== place || this.planned.running !== running) {
-      this.planned = { todos, place, running, plans: plansOf(this.withAgents(this.shownSteps(place))) };
-    }
-    return this.planned.plans;
   }
 
   agentName(plan) {
@@ -232,6 +258,11 @@ export class Tasks {
 
   toggle(field, key, cx) {
     this[field] = { ...this[field], [key]: !this[field][key] };
+    cx.notify();
+  }
+
+  showMore(key, count, cx) {
+    this.more = { ...this.more, [key]: count };
     cx.notify();
   }
 
@@ -268,21 +299,30 @@ export class Tasks {
     });
   }
 
-  subjectOf(plan) { return plan.steps[0]?.text ?? ""; }
+  endedKey(plan) { return `${plan.place}|${plan.on}:${plan.by}:gone:${plan.id}`; }
 
-  endedPlan(plan, c, now, place) {
-    const kept = `${place}|${plan.on}:${plan.by ?? ""}:gone:${plan.steps[0]?.id ?? ""}`;
-    const open = Boolean(this.ended[kept]);
-    const who = this.agentName(plan), what = this.subjectOf(plan);
-    const done = plan.steps.filter((s) => stepState(s) === "done").length;
-    const last = Math.max(...plan.steps.map((s) => s.done_at ?? s.started_at ?? s.created));
+  toggleEnded(key, cx) {
+    this.toggle("ended", key, cx);
+    this.steps = Object.fromEntries(Object.entries(this.steps).filter(([kept]) => kept !== key));
+    cx.spawn((cx) => this.readSteps(cx));
+  }
+
+  endedSteps(steps, c, now) {
+    if (steps === undefined) return [this.skeleton(c)];
+    if (steps === null) return [stateBlock("tasks-steps-unread", c, { text: "Could not read these steps" })];
+    return steps.map((s) => this.stepRow(s, c, now, true, { open: Boolean(this.opened[s.id]) }));
+  }
+
+  endedPlan(plan, c, now) {
+    const key = this.endedKey(plan);
+    const open = Boolean(this.ended[key]);
     return v_flex().w_full().gap(G.xs)
-      .child(row(`tasks-ended-${kept}`, c, {
-        name: who || what, second: who ? what : null, level: 0, open, meta: ageOf(last, now),
-        chip: done === plan.steps.length ? "Done" : `Stopped at ${done} of ${plan.steps.length}`,
-        onClick: (cx) => this.toggle("ended", kept, cx),
+      .child(row(`tasks-ended-${key}`, c, {
+        name: plan.agent || plan.subject, second: plan.agent ? plan.subject : null, level: 0, open, meta: ageOf(plan.last, now),
+        chip: plan.done === plan.total ? "Done" : `Stopped at ${plan.done} of ${plan.total}`,
+        onClick: (cx) => this.toggleEnded(key, cx),
       }))
-      .children(open ? plan.steps.map((s) => this.stepRow(s, c, now, true, { open: Boolean(this.opened[s.id]) })) : []);
+      .children(open ? this.endedSteps(this.steps[key], c, now) : []);
   }
 
   earlierBlock(ended, c, now, place) {
@@ -290,26 +330,21 @@ export class Tasks {
     const open = Boolean(this.ended[key]);
     const cleared = this.cleared?.place === place ? this.cleared : null;
     if (!ended.length && !cleared) return div();
+    const shown = open ? ended.slice(0, Number(this.more[key]) || EARLIER_SHOWN) : [];
+    const left = open ? Math.min(EARLIER_SHOWN, ended.length - shown.length) : 0;
     return v_flex().w_full().gap(G.sm)
       .children(ended.length ? [row("tasks-earlier", c, {
         name: "Earlier", level: 0, open, chip: String(ended.length),
         action: open ? { label: "Clear", kind: "quiet", onClick: (cx) => this.clear(ended, place, cx) } : null,
-        onClick: (cx) => this.toggle("ended", key, cx),
+        onClick: (cx) => this.toggleEnded(key, cx),
       })] : [])
-      .children(open ? ended.map((plan) => this.endedPlan(plan, c, now, place)) : [])
+      .children(shown.map((plan) => this.endedPlan(plan, c, now)))
+      .children(left ? [row("tasks-earlier-more", c, { name: `${left} more ${left === 1 ? "plan" : "plans"}`, level: 0, open: false, onClick: (cx) => this.showMore(key, shown.length + left, cx) })] : [])
       .children(cleared ? [row("tasks-cleared", c, {
         name: cleared.failed ? "Undo did not reach the to-do list" : `Cleared ${cleared.plans} earlier ${cleared.plans === 1 ? "plan" : "plans"}`,
         icon: cleared.failed ? null : "check", dimmed: !cleared.failed, busy: Boolean(cleared.undoing),
         action: { label: cleared.failed ? "Try again" : "Undo", kind: "quiet", onClick: (cx) => this.undoClear(cx) },
       })] : []);
-  }
-
-  async byMachine(steps, each) {
-    const done = await Promise.all([...new Set(steps.map((s) => s.on))].map(async (on) => {
-      const mine = steps.filter((s) => s.on === on);
-      try { await (await this.dbOn(on || null)).sql(each(mine)); return true; } catch { return false; }
-    }));
-    return done.every(Boolean);
   }
 
   queued(cx, work) {
@@ -322,25 +357,28 @@ export class Tasks {
   }
 
   clear(ended, place, cx) {
-    const steps = ended.flatMap((plan) => plan.steps);
-    this.cleared = { place, plans: ended.length, steps };
-    const gone = new Set(steps.map((s) => `${s.on}:${s.id}`));
-    this.todos = this.todos.filter((t) => !gone.has(`${t.on}:${t.id}`));
+    const kept = { steps: [] };
+    this.cleared = { place, plans: ended.length, kept };
+    this.past = this.past.filter((plan) => !ended.includes(plan));
     cx.notify();
-    this.queued(cx, () => this.byMachine(steps, (mine) => `DELETE FROM todos WHERE id IN (${mine.map((s) => q(s.id)).join(",")});`));
+    this.queued(cx, () => this.stepsIn(ended, async (db, rows) => {
+      kept.steps = [...kept.steps, ...rows];
+      await db.sql([`DELETE FROM todos WHERE id IN (${rows.map((s) => q(s.id)).join(",")});`]);
+    }));
   }
 
   undoClear(cx) {
     const cleared = this.cleared;
     if (!cleared || cleared.undoing) return;
-    const { steps } = cleared;
+    const { kept } = cleared;
     this.cleared = { ...cleared, undoing: true, failed: false };
     cx.notify();
     const cols = ["id", "project", "text", "created", "done_at", "by", "detail", "started_at", "by_name", "by_since"];
     const value = (v) => (typeof v === "number" ? String(Math.round(v)) : q(v ?? null));
+    const restore = (s) => `INSERT OR IGNORE INTO todos(${cols.join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`;
     this.queued(cx, async () => {
-      const ok = await this.byMachine(steps, (mine) => mine.map((s) => `INSERT OR IGNORE INTO todos(${cols.join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`).join("\n"));
-      if (this.cleared?.steps === steps) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
+      const ok = await tryOrAsync(() => mapSeries(chunked(kept.steps), async ([on, some]) => (await this.dbOn(on)).sql(some.map(restore))));
+      if (this.cleared?.kept === kept) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
     });
   }
 
@@ -392,15 +430,17 @@ export class Tasks {
   render() {
     const c = tokens(theme()), now = Date.now();
     const place = this.viewedPlace();
-    const plans = this.plansAt(place);
+    const plans = plansOf(this.withAgents(this.shownSteps(place)));
+    const past = this.past.filter((plan) => plan.place === place);
+    const listed = plans.length + past.length;
     const machine = this.frontMachine(), unread = Boolean(machine) && this.unread[machine];
-    const warned = unread ? [stateBlock("tasks-unread", c, { text: plans.length ? `Could not reach ${machine}; these steps may be out of date` : `Could not reach ${machine} to read its plans` })] : [];
+    const warned = unread ? [stateBlock("tasks-unread", c, { text: listed ? `Could not reach ${machine}; these steps may be out of date` : `Could not reach ${machine} to read its plans` })] : [];
     const body = !this.projects ? this.skeleton(c)
       : v_flex().w_full().gap(G.xl).children([
         ...warned,
-        ...plans.filter((plan) => !plan.gone).map((plan) => this.planBlock(plan, c, now, place)),
-        this.earlierBlock(plans.filter((plan) => plan.gone), c, now, place),
-        ...(unread && !plans.length ? [] : [this.emptyBlock(c, plans.length > 0)]),
+        ...plans.map((plan) => this.planBlock(plan, c, now, place)),
+        this.earlierBlock(past, c, now, place),
+        ...(unread && !listed ? [] : [this.emptyBlock(c, listed > 0)]),
       ]);
     return scrollPage("kanso-tasks", c, true, (column) => column
       .child(pageHeader(div().text_size(PR.title).text_color(c.text).child("Tasks"), []))

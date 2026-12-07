@@ -652,23 +652,27 @@ test("Drawing Tasks reads the terminal list as often with many steps as with a f
   assert.equal(readsFor(1500), few);
 });
 
-test("Tasks does no more work per step to group many ended plans than to group a few.", async (t) => {
-  const { plansOf } = await load("kanso-panel/todo.js", ["plansOf"]);
-  const keyReads = t.mock.fn(() => terminalId);
-  const by = { toString: keyReads };
-  const readsFor = (count) => {
-    const steps = Array.from({ length: count }, (_, index) =>
-      storedTodo(shop.id, { id: String(index), by, gone: true, by_since: index + 1 }));
-    keyReads.mock.resetCalls();
-    assert.equal(plansOf(steps).length, count);
-    return keyReads.mock.callCount();
-  };
+const writeEndedPlans = (db, project, count, size = 1) => db.run(`
+  WITH RECURSIVE plans(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM plans WHERE n < ${count}),
+    steps(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM steps WHERE i < ${size})
+  INSERT INTO todos(id, project, text, created, "by", by_since, detail)
+  SELECT 'ended-' || n || '-' || i, '${project}', 'Earlier plan ' || n, n * 1000 + i, '${terminalId}', n * 1000, 'Saved detail'
+  FROM plans CROSS JOIN steps;
+`);
 
-  const few = 10;
-  const scale = 11;
-  const budget = readsFor(few) * scale;
-  const many = readsFor(few * scale);
-  assert.ok(many <= budget, `Grouping ${scale} times as many plans took ${many} key reads instead of at most ${budget}`);
+test("Tasks keeps only current steps and one summary per ended plan before an earlier plan opens.", async (t) => {
+  const { db, id } = await shopKdb(t);
+  const current = storedTodo(id, { by: terminalId, created: 200_000, by_since: 200_000 });
+  await writeTodo(db, current);
+  await writeEndedPlans(db, id, 110, 13);
+  const { view, page, click } = await startTasks(db, namedAgentInShop("Builder", { created_ms: current.by_since }));
+
+  assert.deepEqual(wordsAt(page(), EARLIER), ["Earlier", "110"]);
+  click(EARLIER);
+  same(view.todos.map((step) => step.id), [current.id]);
+  same(view.past.map((plan) => plan.total), Array(110).fill(13));
+  assert.ok(view.past.every((plan) => !("detail" in plan) && !("steps" in plan)));
+  assert.deepEqual(Object.keys(view.steps), []);
 });
 
 test("Tasks groups plan steps by computer and agent, in creation order, with work in progress first.", async () => {
@@ -689,28 +693,6 @@ test("Tasks groups plan steps by computer and agent, in creation order, with wor
   ]);
 });
 
-test("An ended agent's step written before its session was known joins that session's plan, and older steps stay apart.", async () => {
-  const { plansOf } = await load("kanso-panel/todo.js", ["plansOf"]);
-  const step = (id, created, by_since) => ({ ...storedTodo(shop.id, { id, created, by: terminalId }), gone: true, by_since });
-  const plans = plansOf([step("before", 1000, null), step("first", 5000, null), step("second", 6000, 4000)]);
-  same(plans.map((plan) => plan.steps.map((s) => s.id)), [["first", "second"], ["before"]]);
-});
-
-test("An Undo that finishes after another Clear leaves the newer Undo in place.", async () => {
-  const { Tasks } = await load("kanso-panel/tasks.js", ["Tasks"]);
-  let finish;
-  const slow = new Promise((resolve) => { finish = resolve; });
-  const view = Object.assign(Object.create(Tasks.prototype), { byMachine: () => slow, read: async () => false });
-  const cx = { notify() {}, spawn: (work) => work(cx) };
-  view.cleared = { place: "shop", plans: 1, steps: [{ id: "a", on: "" }] };
-  view.undoClear(cx);
-  const newer = { place: "acme", plans: 1, steps: [{ id: "b", on: "" }] };
-  view.cleared = newer;
-  finish(true);
-  await view.writing;
-  assert.equal(view.cleared, newer);
-});
-
 const iconsIn = (element) => svgsOf(element).map((path) => path.split("/").at(-1));
 const endedRows = (panel) => all(panel, ({ tag }) => tag?.startsWith("tasks-ended-"));
 const planWith = (panel, subject) => {
@@ -718,6 +700,44 @@ const planWith = (panel, subject) => {
   assert.ok(plan, `Earlier includes a plan for ${subject}`);
   return plan;
 };
+
+test("An ended agent's step written before its session was known joins that session's plan, and older steps stay apart.", async (t) => {
+  const { db, id } = await shopKdb(t);
+  const step = (key, created, by_since) => storedTodo(id, { id: key, text: key, created, by_since, by: terminalId });
+  const before = step("before", 1000, null);
+  const first = step("first", 5000, null);
+  const second = step("second", 6000, 4000);
+  for (const item of [before, first, second]) await writeTodo(db, item);
+  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+
+  click(EARLIER);
+  const plans = endedRows(page());
+  assert.deepEqual(plans.map((plan) => texts(plan)[0]), [first.text, before.text]);
+  const rowId = (row) => arg(row, "id") ?? row.tag;
+  for (const [plan, steps] of [[plans[0], [first, second]], [plans[1], [before]]]) {
+    click(plan.tag);
+    await drain();
+    const rows = all(page(), (row) => rowId(row)?.startsWith("tasks-step-"));
+    assert.deepEqual(rows.map(rowId), steps.map(stepId));
+    click(plan.tag);
+  }
+});
+
+test("Earlier shows twenty plans at a time and opens the rest on a press.", async (t) => {
+  const { db, id } = await shopKdb(t);
+  await writeEndedPlans(db, id, 40);
+  const { page, click } = await startTasks(db, { spaces: activeSpace(shop) });
+  const more = "tasks-earlier-more";
+  const subjects = () => endedRows(page()).map((plan) => texts(plan)[0]);
+  const expected = Array.from({ length: 40 }, (_, i) => `Earlier plan ${40 - i}`);
+
+  click(EARLIER);
+  assert.deepEqual(subjects(), expected.slice(0, 20));
+  assert.deepEqual(wordsAt(page(), more), ["20 more plans"]);
+  click(more);
+  assert.deepEqual(subjects(), expected);
+  assert.equal(control(page(), more), null);
+});
 
 test("Tasks puts a step created before a terminal was reused under the ended agent without the working mark.", async (t) => {
   const { db, id } = await shopKdb(t);
@@ -728,12 +748,13 @@ test("Tasks puts a step created before a terminal was reused under the ended age
     spaces: activeSpace(shop),
     terminals: () => [{ address: terminalId, created_ms: 2000, labels: { "kanso.shown": name } }],
   });
-  const { page, click } = reused;
+  const { page, click, drain } = reused;
 
   click(EARLIER);
   const plan = planWith(page(), earlier.text);
   assert.ok(!texts(plan).includes(name), "The new session does not get credit for an earlier step");
   click(plan.tag);
+  await drain();
   const item = control(page(), stepId(earlier));
   assert.ok(item, "The ended agent's step shows once its plan is open");
   assert.ok(!iconsIn(item).includes("working.svg"));
@@ -846,7 +867,7 @@ test("Earlier starts folded with a count and opens named plans and their step de
   });
   const steps = [finished, waiting, completed];
   for (const step of steps) await writeTodo(db, step);
-  const { page, click } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
 
   const folded = page();
   assert.deepEqual(wordsAt(folded, EARLIER), ["Earlier", "2"]);
@@ -865,6 +886,7 @@ test("Earlier starts folded with a count and opens named plans and their step de
   for (const step of steps) assert.equal(control(expanded, stepId(step)), null, step.text);
 
   click(stopped.tag);
+  await drain();
   for (const step of [finished, waiting]) {
     const key = stepId(step);
     assert.ok(wordsAt(page(), key).includes(step.text));
@@ -882,7 +904,7 @@ test("Earlier keeps two named agents' plans separate when they used the same ter
   });
   const second = { ...first, id: "check", by_name: "Checker", by_since: 1800, text: "Check the release", created: 2000 };
   for (const step of [first, second]) await writeTodo(db, step);
-  const { page, click } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
 
   assert.deepEqual(wordsAt(page(), EARLIER), ["Earlier", "2"]);
   click(EARLIER);
@@ -890,6 +912,7 @@ test("Earlier keeps two named agents' plans separate when they used the same ter
     const plan = planWith(page(), mine.text);
     assert.equal(texts(plan)[0], mine.by_name);
     click(plan.tag);
+    await drain();
     assert.ok(control(page(), stepId(mine)));
     assert.equal(control(page(), stepId(other)), null);
     click(plan.tag);
@@ -900,13 +923,14 @@ test("Earlier keeps an ended agent's named and unnamed steps in one plan.", asyn
   const { db, step } = await shopAgentTodo(t, { by_name: "Builder", by_since: 800 });
   const later = { ...step, id: "sign", by_name: null, text: "Sign the installer", created: 2000 };
   await writeTodo(db, later);
-  const { page, click } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
 
   assert.deepEqual(wordsAt(page(), EARLIER), ["Earlier", "1"]);
   click(EARLIER);
   const plan = planWith(page(), step.text);
   assert.equal(texts(plan)[0], step.by_name);
   click(plan.tag);
+  await drain();
   for (const item of [step, later]) assert.ok(wordsAt(page(), stepId(item)).includes(item.text));
 });
 
@@ -940,7 +964,7 @@ test("Tasks shows each agent's read-only plan with detail, progress, and finishe
 
   const makeInput = t.mock.fn();
   const makeCheckbox = t.mock.fn();
-  const { page, click } = await startTasks(db, {
+  const { page, click, drain } = await startTasks(db, {
     ...namedAgentInShop(name),
     Date: class extends globalThis.Date { static now() { return now; } },
     Input: { new: makeInput }, InputState: { new: makeInput }, Checkbox: { new: makeCheckbox },
@@ -985,6 +1009,7 @@ test("Tasks shows each agent's read-only plan with detail, progress, and finishe
   assert.deepEqual(texts(plan), [ended.text, "14m", "Stopped at 0 of 1"]);
   const endedStep = stepId(ended);
   click(plan.tag);
+  await drain();
   checkShort(page(), ended, "14m", "circle.svg");
   click(endedStep);
   const item = stepIn(page(), ended);
@@ -1100,29 +1125,27 @@ const clearEarlier = (click) => {
 };
 const RESTORE_STEPS = "INSERT OR IGNORE INTO todos";
 
-test("Undo restores earlier steps even when pressed before Clear finishes deleting them.", async (t) => {
+test("Undo restores earlier steps even when pressed before Clear finishes deleting them.", { timeout: 10000 }, async (t) => {
   const { db, step } = await shopAgentTodo(t, { by_name: "Packer" });
   const deletion = Promise.withResolvers();
-  let deleting = false;
-  let restoring;
+  const deleting = Promise.withResolvers();
+  const restoring = t.mock.fn();
   interceptSql(t, db, (sql, execute) => {
     if (sql.startsWith("DELETE FROM todos")) {
-      deleting = true;
+      deleting.resolve();
       return deletion.promise.then(execute);
     }
-    const result = execute();
-    if (sql.startsWith(RESTORE_STEPS)) restoring = result;
-    return result;
+    if (sql.startsWith(RESTORE_STEPS)) restoring();
+    return execute();
   });
   const tasks = await startTasks(db, { spaces: activeSpace(shop) });
 
   try {
     clearEarlier(tasks.click);
-    await nextTurn();
-    assert.ok(deleting, "Clear has started, but the DELETE is still waiting");
+    await deleting.promise;
     tasks.click("tasks-cleared-action");
     await nextTurn();
-    await restoring;
+    assert.equal(restoring.mock.callCount(), 0, "Undo waits for Clear to finish deleting");
   } finally {
     deletion.resolve();
     await tasks.drain();
@@ -1168,6 +1191,42 @@ const shopAndAcme = async (t) => {
   return { db, id, other: await saveProject(db, acme) };
 };
 
+test("An Undo that finishes after another Clear leaves the newer Undo in place.", { timeout: 10000 }, async (t) => {
+  const { db, id, other } = await shopAndAcme(t);
+  const older = storedTodo(id, { by: terminalId });
+  const newer = storedTodo(other.id, { by: terminalId, created: 2000 });
+  for (const step of [older, newer]) await writeTodo(db, step);
+  const before = await todoNames(db);
+  const restoring = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const hold = t.mock.fn(() => { restoring.resolve(); return finish.promise; });
+  interceptSql(t, db, async (sql, execute) => {
+    if (sql.startsWith(RESTORE_STEPS) && !hold.mock.callCount()) await hold();
+    return execute();
+  });
+  const spaces = t.mock.fn(activeSpace(shop));
+  const tasks = await startTasks(db, { spaces });
+  const undo = "tasks-cleared-action";
+
+  clearEarlier(tasks.click);
+  await tasks.drain();
+  try {
+    tasks.click(undo);
+    await restoring.promise;
+    selectAt(tasks, spaces)(acme);
+    clearEarlier(tasks.click);
+  } finally {
+    finish.resolve();
+    await tasks.drain();
+  }
+
+  same(await todoNames(db), [{ id: older.id, by_name: null }]);
+  assert.deepEqual(wordsAt(tasks.page(), undo), ["Undo"]);
+  tasks.click(undo);
+  await tasks.drain();
+  assert.deepEqual(await todoNames(db), before);
+});
+
 test("Tasks shows, per agent, the plans of the agents in a space that has no folder, and of their helpers.", async (t) => {
   const { db, id, other } = await shopAndAcme(t);
   const steps = [
@@ -1179,7 +1238,7 @@ test("Tasks shows, per agent, the plans of the agents in a space that has no fol
     storedTodo(id, { id: "deep", text: "Check one fix", detail: "A helper's helper", by: "t3", created: 25 }),
   ];
   for (const step of steps) await writeTodo(db, step);
-  const { page, click } = await startTasks(db, {
+  const { page, click, drain } = await startTasks(db, {
     spaces: () => [{ id: "kanso", name: "herdr-kanso", folder: "", machine: null, active: true }, { id: "acme", name: "Acme", folder: "", machine: null, active: false }],
     agents: () => [{ address: "t1", space: "kanso", status: "working" }, { address: "t7", space: "acme", status: "working" }],
     terminals: () => [
@@ -1200,6 +1259,7 @@ test("Tasks shows, per agent, the plans of the agents in a space that has no fol
   const plan = planWith(page(), steps[2].text);
   assert.equal(control(page(), stepId(steps[2])), null, "The earlier plan is still folded");
   click(plan.tag);
+  await drain();
   assert.ok(control(page(), stepId(steps[2])));
   for (const step of steps.slice(3, 5)) assert.equal(control(page(), stepId(step)), null, step.text);
 });
