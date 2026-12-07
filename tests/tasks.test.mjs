@@ -635,6 +635,42 @@ test("Opening Tasks shows a skeleton before its first load.", async () => {
 });
 
 
+test("Drawing Tasks reads the terminal list as often with many steps as with a few.", async (t) => {
+  const { db } = await shopAgentTodo(t);
+  const host = namedAgentInShop("Builder");
+  const terminals = t.mock.fn(host.terminals);
+  const { view, page } = await startTasks(db, { ...host, terminals });
+  const [step] = view.todos;
+  const readsFor = (count) => {
+    view.todos = Array.from({ length: count }, (_, index) => ({ ...step, id: String(index) }));
+    terminals.mock.resetCalls();
+    assert.ok(texts(page()).includes(`0 of ${count} done`));
+    return terminals.mock.callCount();
+  };
+
+  const few = readsFor(2);
+  assert.equal(readsFor(1500), few);
+});
+
+test("Tasks does no more work per step to group many ended plans than to group a few.", async (t) => {
+  const { plansOf } = await load("kanso-panel/todo.js", ["plansOf"]);
+  const keyReads = t.mock.fn(() => terminalId);
+  const by = { toString: keyReads };
+  const readsFor = (count) => {
+    const steps = Array.from({ length: count }, (_, index) =>
+      storedTodo(shop.id, { id: String(index), by, gone: true, by_since: index + 1 }));
+    keyReads.mock.resetCalls();
+    assert.equal(plansOf(steps).length, count);
+    return keyReads.mock.callCount();
+  };
+
+  const few = 10;
+  const scale = 11;
+  const budget = readsFor(few) * scale;
+  const many = readsFor(few * scale);
+  assert.ok(many <= budget, `Grouping ${scale} times as many plans took ${many} key reads instead of at most ${budget}`);
+});
+
 test("Tasks groups plan steps by computer and agent, in creation order, with work in progress first.", async () => {
   const { plansOf, stepState } = await load("kanso-panel/todo.js", ["plansOf", "stepState"]);
   const step = (id, created, props = {}) => ({ place: "shop", ...storedTodo(shop.id, { id, created, by: terminalId, ...props }) });

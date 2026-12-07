@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Fixed
+
+- Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered".
+
 ## [4.2.0] - 2026-11-26
 
 ### Added

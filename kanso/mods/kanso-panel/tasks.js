@@ -11,7 +11,7 @@ import { scrollPage, pageHeader } from "./ui-page.js";
 import { kdbOn, seenAddress, q } from "./kdb.js";
 import { runTodo, todoOn, tellAgents, toldWords } from "./todo-switch.js";
 import { tryOrAsync } from "./pure.js";
-import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, TODOS, HELD_TODOS, placeOf, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
+import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, TODOS, heldTodos, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
 
 
 const NEXT_SHOWN = 3;
@@ -134,8 +134,7 @@ export class Tasks {
   }
 
   async heldOn(machine) {
-    const rows = await tryOrAsync(async () => (await this.dbOn(machine)).read(HELD_TODOS));
-    return rows ? rows.map(({ folder, ...t }) => ({ ...t, home: t.project, place: placeOf(machine, folder), on: machine })) : null;
+    return (await tryOrAsync(async () => (await this.dbOn(machine)).read(heldTodos(q(machine))))) ?? null;
   }
 
   async read() {
@@ -145,8 +144,8 @@ export class Tasks {
     const held = await Promise.all(machines.map((m) => this.heldOn(m)));
     const unread = Object.fromEntries(machines.map((m, i) => [m, !held[i]]));
     const kept = machines.flatMap((m, i) => held[i] ?? this.todos.filter((t) => t.on === m));
-    const nextTodos = [...(local ? local.map(({ folder, machine, ...t }) => ({ ...t, home: t.project, place: placeOf(machine, folder), on: "" })) : this.todos.filter((t) => !t.on)), ...kept];
-    if (this.projects && JSON.stringify([nextProjects, nextTodos, unread]) === JSON.stringify([this.projects, this.todos, this.unread])) return false;
+    const nextTodos = [...(local ?? this.todos.filter((t) => !t.on)), ...kept];
+    if (this.projects && JSON.stringify([nextProjects, unread]) === JSON.stringify([this.projects, this.unread]) && sameRows(nextTodos, this.todos)) return false;
     this.projects = withSpaces(nextProjects.filter((p) => !p.auto), spaces(), home());
     this.todos = nextTodos;
     this.unread = unread;
@@ -167,7 +166,8 @@ export class Tasks {
   }
 
   async keepNames() {
-    const live = plansOf(this.withAgents(this.todos.filter((t) => t.by))).filter((plan) => !plan.gone)
+    const running = new Set(terminals().map((k) => k.address));
+    const live = plansOf(this.withAgents(this.todos.filter((t) => t.by && running.has(seenAddress(t.by, t.on))))).filter((plan) => !plan.gone)
       .map((plan) => ({ plan, name: this.agentName(plan), since: this.liveAt(plan.by, plan.on)?.created_ms }))
       .map((it) => ({ ...it, stale: it.plan.steps.filter((s) => s.by_name !== it.name || (s.by_since == null && it.since != null)) }))
       .map((it) => ({ ...it, key: `${it.plan.on}:${it.stale.map((s) => s.id).join(",")}` }))
@@ -185,12 +185,22 @@ export class Tasks {
   }
 
   withAgents(todos) {
+    const live = new Map(terminals().map((k) => [k.address, k]));
     return todos.map((t) => {
-      const k = t.by ? this.liveAt(t.by, t.on) : null;
+      const k = t.by ? live.get(seenAddress(t.by, t.on)) : null;
       const since = k?.created_ms;
       const other = t.by_since != null && since != null ? Number(t.by_since) !== Number(since) : seconds(t.created) < seconds(since ?? 0);
       return { ...t, gone: Boolean(t.by) && (!k || other) };
     });
+  }
+
+  plansAt(place) {
+    const { todos } = this;
+    const running = terminals().map((k) => `${k.address}@${k.created_ms ?? ""}`).join(" ");
+    if (this.planned?.todos !== todos || this.planned.place !== place || this.planned.running !== running) {
+      this.planned = { todos, place, running, plans: plansOf(this.withAgents(this.shownSteps(place))) };
+    }
+    return this.planned.plans;
   }
 
   agentName(plan) {
@@ -314,7 +324,8 @@ export class Tasks {
   clear(ended, place, cx) {
     const steps = ended.flatMap((plan) => plan.steps);
     this.cleared = { place, plans: ended.length, steps };
-    this.todos = this.todos.filter((t) => !steps.some((s) => s.id === t.id && s.on === t.on));
+    const gone = new Set(steps.map((s) => `${s.on}:${s.id}`));
+    this.todos = this.todos.filter((t) => !gone.has(`${t.on}:${t.id}`));
     cx.notify();
     this.queued(cx, () => this.byMachine(steps, (mine) => `DELETE FROM todos WHERE id IN (${mine.map((s) => q(s.id)).join(",")});`));
   }
@@ -381,7 +392,7 @@ export class Tasks {
   render() {
     const c = tokens(theme()), now = Date.now();
     const place = this.viewedPlace();
-    const plans = plansOf(this.withAgents(this.shownSteps(place)));
+    const plans = this.plansAt(place);
     const machine = this.frontMachine(), unread = Boolean(machine) && this.unread[machine];
     const warned = unread ? [stateBlock("tasks-unread", c, { text: plans.length ? `Could not reach ${machine}; these steps may be out of date` : `Could not reach ${machine} to read its plans` })] : [];
     const body = !this.projects ? this.skeleton(c)

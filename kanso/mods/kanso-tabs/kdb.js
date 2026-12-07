@@ -124,7 +124,7 @@ export function statements(text) {
 }
 
 // sqlite3 -json prints one array per statement; a raw newline never appears inside JSON, so "]\n[" only parts them.
-export const rowsOfOutput = (out) => (out.trim() ? JSON.parse(`[${out.trim().replace(/\r\n?/g, "\n").replace(/\]\n\[/g, "],[")}]`).flat() : []);
+export const rowsOfOutput = (out) => (out.trim() ? JSON.parse(`[${out.trim().replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("]\n[", "],[")}]`).flat() : []);
 
 // The first line of what sqlite3 said: the one a person reads.
 const sqliteError = (r) => new Error((r.stderr || "sqlite3 failed").trim().split("\n")[0]);
@@ -212,7 +212,8 @@ export class Kdb extends Database {
     try {
       const text = batch.flatMap((call, i) => [...statements(call.text), `.print ${marker}:${i}`]);
       const result = await this.bound(this.execute(text), sqliteLimit(text));
-      const chunks = String(result.stdout ?? "").split(new RegExp(`^${marker}:[0-9]+\\r?$`, "gm"));
+      const [first, ...after] = String(result.stdout ?? "").split(`${marker}:`);
+      const chunks = [first, ...after.map((chunk) => chunk.slice(chunk.indexOf("\n") + 1))];
       const completed = chunks.length - 1;
       chunks.slice(0, completed).forEach((chunk, i) => batch[i].resolve(rowsOfOutput(chunk)));
       if (completed === batch.length) return;
