@@ -53,6 +53,7 @@ const PANELS = {
   ports: { mod: "kanso-panel", props: { panel: "ports" } },
   look: { mod: "kanso-panel", props: { panel: "look" } },
   timeline: { mod: "kanso-panel", props: { panel: "timeline" } },
+  snippets: { mod: "kanso-panel", props: { panel: "snippets" } },
   containers: { mod: "kanso-containers" },
   insights: { mod: "kanso-spend" },
   memory: { mod: "kanso-guard" },
@@ -85,6 +86,7 @@ const BUILTIN = [
   { id: "memory", label: "Memory", icon: "lu-memory-stick" },
   { id: "look", label: "Images", icon: "lu-image" },
   { id: "timeline", label: "Timeline", icon: "lu-history" },
+  { id: "snippets", label: "Snippets", icon: "lu-bookmark" },
   { id: "sim", label: "Simulator", icon: "lu-smartphone" },
   { id: "dojo", label: "hjkl dōjō", icon: "lu-gamepad-2" },
 ];
