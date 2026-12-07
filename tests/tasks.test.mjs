@@ -59,6 +59,8 @@ const startTasks = async (
   return { view, cx, drain, pending, page, click };
 };
 
+const shopTasks = (db) => startTasks(db, { spaces: activeSpace(shop) });
+
 const storedTodo = (project, extra = {}) => ({ id: project, project, text: TODO_WORDS, created: 1000, ...extra });
 const writeTodo = async (db, step) => {
   const { q } = await load("kanso-panel/kdb.js", ["q"]);
@@ -708,7 +710,7 @@ test("An ended agent's step written before its session was known joins that sess
   const first = step("first", 5000, null);
   const second = step("second", 6000, 4000);
   for (const item of [before, first, second]) await writeTodo(db, item);
-  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await shopTasks(db);
 
   click(EARLIER);
   const plans = endedRows(page());
@@ -867,7 +869,7 @@ test("Earlier starts folded with a count and opens named plans and their step de
   });
   const steps = [finished, waiting, completed];
   for (const step of steps) await writeTodo(db, step);
-  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await shopTasks(db);
 
   const folded = page();
   assert.deepEqual(wordsAt(folded, EARLIER), ["Earlier", "2"]);
@@ -904,7 +906,7 @@ test("Earlier keeps two named agents' plans separate when they used the same ter
   });
   const second = { ...first, id: "check", by_name: "Checker", by_since: 1800, text: "Check the release", created: 2000 };
   for (const step of [first, second]) await writeTodo(db, step);
-  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await shopTasks(db);
 
   assert.deepEqual(wordsAt(page(), EARLIER), ["Earlier", "2"]);
   click(EARLIER);
@@ -923,7 +925,7 @@ test("Earlier keeps an ended agent's named and unnamed steps in one plan.", asyn
   const { db, step } = await shopAgentTodo(t, { by_name: "Builder", by_since: 800 });
   const later = { ...step, id: "sign", by_name: null, text: "Sign the installer", created: 2000 };
   await writeTodo(db, later);
-  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+  const { page, click, drain } = await shopTasks(db);
 
   assert.deepEqual(wordsAt(page(), EARLIER), ["Earlier", "1"]);
   click(EARLIER);

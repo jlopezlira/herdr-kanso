@@ -42,6 +42,7 @@ export class Tasks {
     this.todos = [];
     this.past = [];
     this.steps = {};
+    this.kept = {};
     this.timer = cx.timer;
     this.remote = {};
     this.agentsOn = {};
@@ -357,12 +358,13 @@ export class Tasks {
   }
 
   clear(ended, place, cx) {
-    const kept = { steps: [] };
-    this.cleared = { place, plans: ended.length, kept };
+    const id = Object.keys(this.kept).length;
+    this.kept = { ...this.kept, [id]: [] };
+    this.cleared = { place, plans: ended.length, id };
     this.past = this.past.filter((plan) => !ended.includes(plan));
     cx.notify();
     this.queued(cx, () => this.stepsIn(ended, async (db, rows) => {
-      kept.steps = [...kept.steps, ...rows];
+      this.kept = { ...this.kept, [id]: [...this.kept[id], ...rows] };
       await db.sql([`DELETE FROM todos WHERE id IN (${rows.map((s) => q(s.id)).join(",")});`]);
     }));
   }
@@ -370,15 +372,15 @@ export class Tasks {
   undoClear(cx) {
     const cleared = this.cleared;
     if (!cleared || cleared.undoing) return;
-    const { kept } = cleared;
+    const { id } = cleared;
     this.cleared = { ...cleared, undoing: true, failed: false };
     cx.notify();
     const cols = ["id", "project", "text", "created", "done_at", "by", "detail", "started_at", "by_name", "by_since"];
     const value = (v) => (typeof v === "number" ? String(Math.round(v)) : q(v ?? null));
     const restore = (s) => `INSERT OR IGNORE INTO todos(${cols.join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`;
     this.queued(cx, async () => {
-      const ok = await tryOrAsync(() => mapSeries(chunked(kept.steps), async ([on, some]) => (await this.dbOn(on)).sql(some.map(restore))));
-      if (this.cleared?.kept === kept) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
+      const ok = await tryOrAsync(() => mapSeries(chunked(this.kept[id]), async ([on, some]) => (await this.dbOn(on)).sql(some.map(restore))));
+      if (this.cleared?.id === id) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
     });
   }
 
