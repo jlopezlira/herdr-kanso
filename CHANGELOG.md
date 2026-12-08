@@ -32,6 +32,7 @@ the branch's rules.
 ### Fixed
 
 - Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered". Long lists of plans and steps show a page at a time, and an earlier plan's steps are read when you open it.
+- The tab bar no longer fails to draw now and then on a busy computer: it reads your keyboard shortcuts once instead of once for each icon.
 
 ## [4.2.0] - 2026-11-26
 
