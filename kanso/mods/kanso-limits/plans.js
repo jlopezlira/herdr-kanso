@@ -1,3 +1,5 @@
+import { parseOr, tryOr } from "./pure.js";
+
 export const SIGNED_OUT = "signed out";
 export const FRESH_MS = 300_000;
 
@@ -6,26 +8,30 @@ const FULL = 100;
 const NEAR = 80;
 const DAY_MIN = 1440;
 const WEEK_MIN = 7 * DAY_MIN;
+const NO_LIMITS = "It gave no limits.";
 
 const titled = (word) => (word ? word[0].toUpperCase() + word.slice(1) : "");
 const usable = ({ used }) => typeof used === "number" && Number.isFinite(used);
-const answered = (plan, windows, credits = null) => (windows.length || credits ? { plan: titled(plan), windows, credits, trouble: null } : failed("It gave no limits."));
-const at = (iso) => Date.parse(iso ?? "") || null;
+const at = (when) => (typeof when === "number" ? when : Date.parse(when ?? "")) || null;
+const secondsAt = (seconds) => (seconds ? seconds * 1000 : null);
+const limit = (name, used, until, oneModel = false) => ({ name, used, until, oneModel });
+const spent = (left, of) => (1 - left / of) * FULL;
+const amount = (text) => Number(String(text).replaceAll(",", ""));
 
 export const failed = (reason) => ({ plan: "", windows: [], credits: null, trouble: String(reason) });
+const answered = (plan, limits, credits = null) => {
+  const windows = limits.filter(usable);
+  return windows.length || credits ? { plan: titled(plan), windows, credits, trouble: null } : failed(NO_LIMITS);
+};
 
-const claudeWindow = (name, { utilization, resets_at: resets }, oneModel) => ({ name, used: utilization, until: at(resets), oneModel });
-const claudeWindows = ({ five_hour: session, seven_day: week, model_scoped: models }) => [
-  ["5 hours", session, false], ["Week", week, false], ...(models ?? []).map((model) => [`${model.display_name} week`, model, true]),
-].flatMap(([name, window, oneModel]) => (window ? [claudeWindow(name, window, oneModel)] : [])).filter(usable);
-
-function claudeReply(message) {
-  const reply = message?.type === "control_response" ? message.response : null;
-  if (reply?.request_id !== ID) return null;
-  if (reply.subtype !== "success") return failed(reply.error ?? "It gave no limits.");
+function claude(text) {
+  const reply = parseOr(text).response;
+  if (reply.subtype !== "success") return failed(reply.error ?? NO_LIMITS);
   const { subscription_type: plan, rate_limits: limits } = reply.response ?? {};
   if (!plan) return failed(SIGNED_OUT);
-  return answered(plan, claudeWindows(limits ?? {}));
+  const { five_hour: session, seven_day: week, model_scoped: models } = limits ?? {};
+  const asked = [["5 hours", session, false], ["Week", week, false], ...(models ?? []).map((model) => [`${model.display_name} week`, model, true])];
+  return answered(plan, asked.flatMap(([name, window, oneModel]) => (window ? [limit(name, window.utilization, at(window.resets_at), oneModel)] : [])));
 }
 
 const spanOf = (minutes) => {
@@ -34,12 +40,11 @@ const spanOf = (minutes) => {
   return minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`;
 };
 
-const secondsAt = (seconds) => (seconds ? seconds * 1000 : null);
 const codexWindows = ({ limitId, limitName, primary, secondary }, i) => [primary, secondary].filter(Boolean).map((w) => {
   const bucket = limitName ?? (i > 0 ? limitId : null), span = w.windowDurationMins ? spanOf(w.windowDurationMins) : "Limit";
-  return { name: bucket ? `${bucket} ${span.toLowerCase()}` : span, used: w.usedPercent, until: secondsAt(w.resetsAt), oneModel: i > 0 };
+  return limit(bucket ? `${bucket} ${span.toLowerCase()}` : span, w.usedPercent, secondsAt(w.resetsAt), i > 0);
 });
-const codexSpend = ({ individualLimit: cap }) => (cap?.limit > 0 ? [{ name: "Spend limit", used: cap.used / cap.limit * 100, until: secondsAt(cap.resetsAt), oneModel: false }] : []);
+const codexSpend = ({ individualLimit: cap }) => (cap?.limit > 0 ? [limit("Spend limit", cap.used / cap.limit * FULL, secondsAt(cap.resetsAt))] : []);
 
 const codexCredits = ({ credits }) => {
   if (!credits?.hasCredits) return null;
@@ -48,38 +53,121 @@ const codexCredits = ({ credits }) => {
   return left > 0 ? `${left} left` : null;
 };
 
-function codexReply(message) {
-  if (message?.id !== ID) return null;
-  if (message.error) return failed(/authentication required/i.test(message.error.message) ? SIGNED_OUT : message.error.message);
-  const { rateLimits: general, rateLimitsByLimitId: byId } = message.result ?? {};
-  const buckets = Object.values(byId ?? {}).filter(Boolean);
-  const listed = buckets.length ? buckets.toSorted((a, b) => Number(b.limitId === "codex") - Number(a.limitId === "codex")) : [general ?? {}];
-  return answered(listed[0].planType, [...listed.flatMap(codexWindows), ...codexSpend(listed[0])].filter(usable), codexCredits(listed[0]));
+function codex(text) {
+  const { error, result } = parseOr(text);
+  if (error) return failed(/authentication required/i.test(error.message) ? SIGNED_OUT : error.message);
+  const buckets = Object.values(result.rateLimitsByLimitId ?? {}).filter(Boolean);
+  const listed = buckets.length ? buckets.toSorted((a, b) => Number(b.limitId === "codex") - Number(a.limitId === "codex")) : [result.rateLimits ?? {}];
+  return answered(listed[0].planType, [...listed.flatMap(codexWindows), ...codexSpend(listed[0])], codexCredits(listed[0]));
 }
 
-export const PLANS = Object.freeze({
-  claude: {
-    argv: ["claude", "-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
-    asks: [{ type: "control_request", request_id: ID, request: { subtype: "get_usage" } }],
-    reply: claudeReply,
-    signIn: ["claude", "auth", "login"],
-  },
-  codex: {
-    argv: ["codex", "app-server"],
-    asks: [{ id: "start", method: "initialize", params: { clientInfo: { name: ID, version: "1" } } }, { method: "initialized" }, { id: ID, method: "account/rateLimits/read", params: {} }],
-    reply: codexReply,
-    signIn: ["codex", "login"],
-  },
-});
+function grok(text) {
+  const { error, result } = parseOr(text);
+  if (error) return failed(/authentication required/i.test(error.message) ? SIGNED_OUT : error.message);
+  const { currentPeriod: period, creditUsagePercent: share, monthlyLimit, used, billingPeriodEnd } = result.config;
+  const quota = monthlyLimit?.val ?? 0;
+  return answered(result.subscription_tier, [
+    ...(period && (share !== undefined || quota <= 0) ? [limit(/WEEK/.test(period.type) ? "Week" : "Month", share ?? 0, at(period.end))] : []),
+    ...(quota > 0 ? [limit("Month", (used?.val ?? 0) / quota * FULL, at(billingPeriodEnd))] : []),
+  ]);
+}
+
+function copilot(text, errors) {
+  if (/gh auth login|HTTP 40[134]/.test(errors)) return failed(SIGNED_OUT);
+  const { copilot_plan: plan, quota_snapshots: quotas, quota_reset_date_utc: resets } = parseOr(text);
+  const { premium_interactions: premium, chat } = quotas;
+  const counted = [["Month", premium, false], ["Chat month", chat, true]].filter(([, quota]) => quota && !quota.unlimited && quota.entitlement > 0);
+  return answered(plan, counted.map(([name, quota, oneModel]) => limit(name, FULL - quota.percent_remaining, at(resets), oneModel)), premium?.unlimited ? "Unlimited" : null);
+}
+
+const leftOf = ({ remainingFraction: left, resetTime }) => left ?? (resetTime ? 0 : undefined);
+const antigravityName = (group, { window }) => {
+  const span = /week/i.test(window) ? "week" : "5 hours";
+  return /gemini/i.test(group.displayName) ? titled(span) : `${group.displayName} ${span}`;
+};
+
+function antigravity(text, errors) {
+  if (/authentication required|sign in|not logged in/i.test(`${text}\n${errors}`)) return failed(SIGNED_OUT);
+  const { command, error } = parseOr(text);
+  if (!command?.data?.groups) return failed(error ?? NO_LIMITS);
+  return answered("", command.data.groups.flatMap((group) => (group.buckets ?? []).filter(({ disabled }) => !disabled)
+    .map((bucket) => limit(antigravityName(group, bucket), spent(leftOf(bucket), 1), at(bucket.resetTime), !/gemini/i.test(group.displayName)))));
+}
+
+function amp(text, errors) {
+  const said = text.replaceAll("*", "");
+  if (!/Signed in as/.test(said)) return failed(/log ?in|sign ?in/i.test(`${said}\n${errors}`) ? SIGNED_OUT : NO_LIMITS);
+  const [, plan, left, of] = /Amp (.+?) Tier: agent usage \$([\d.,]+) of \$([\d.,]+) remaining/.exec(said) ?? [];
+  const [, orbLeft, orbOf] = /orb usage ([\d.,]+)h of ([\d.,]+)h/.exec(said) ?? [];
+  const [, ends] = /period \S+ to (\d{4}-\d\d-\d\d)/.exec(said) ?? [];
+  const [, freeLeft, freeOf] = /Amp Free: \$([\d.,]+)\s*\/\s*\$([\d.,]+) remaining/.exec(said) ?? [];
+  const [, freeShare] = /Amp Free: ([\d.]+)% remaining/.exec(said) ?? [];
+  const [, credits] = /Individual credits: \$([\d.,]+) remaining/.exec(said) ?? [];
+  return answered(plan ?? (freeShare || freeOf ? "free" : ""), [
+    limit("Month", plan ? spent(amount(left), amount(of)) : null, at(ends)),
+    limit("Orbs month", plan && orbOf ? spent(amount(orbLeft), amount(orbOf)) : null, at(ends), true),
+    limit("Free day", freeOf ? spent(amount(freeLeft), amount(freeOf)) : freeShare ? FULL - amount(freeShare) : null, null),
+  ], credits && amount(credits) > 0 ? `$${credits} left` : null);
+}
+
+function kiro(text, errors) {
+  const said = `${text}\n${errors}`.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+  if (/not logged in/i.test(said)) return failed(SIGNED_OUT);
+  const [, resets, plan] = /resets on (\d{4}-\d\d-\d\d)\s*\|\s*KIRO ([^\n|]+)/.exec(said) ?? [];
+  const [, used, of] = /Credits \(([\d.,]+) of ([\d.,]+) covered in plan\)/.exec(said) ?? [];
+  return answered(plan?.trim().toLowerCase(), [limit("Month", of ? amount(used) / amount(of) * FULL : null, at(resets))]);
+}
+
+const KIMI = [["limit5h", "5 hours"], ["limit7d", "Week"], ["monthTotal", "Month"]];
+
+function kimi(text) {
+  const { data } = parseOr(text);
+  if (data.kind === "error") return failed(data.status === 401 ? SIGNED_OUT : data.message);
+  return answered("", KIMI.flatMap(([key, name]) => (data.quota.usages[key] ? [limit(name, data.quota.usages[key].usedRatio * FULL, at(data.quota.usages[key].resetAt))] : [])));
+}
+
+const ompUsed = ({ usedFraction, remainingFraction, used, limit: of }) => usedFraction ?? (of > 0 && used !== undefined ? used / of : remainingFraction === undefined ? undefined : 1 - remainingFraction);
+
+function omp(text) {
+  const { reports } = parseOr(text);
+  return answered("", reports.flatMap(({ limits }) => limits.map(({ label, window, amount: of }) => limit(label, ompUsed(of) * FULL, at(window?.resetsAt), true))));
+}
+
+const initialize = { jsonrpc: "2.0", id: "start", method: "initialize" };
+const PLAN = {
+  claude: { argv: ["claude", "-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], says: [{ type: "control_request", request_id: ID, request: { subtype: "get_usage" } }], reply: claude, signIn: ["claude", "auth", "login"] },
+  codex: { argv: ["codex", "app-server"], says: [{ ...initialize, params: { clientInfo: { name: ID, version: "1" } } }, { jsonrpc: "2.0", method: "initialized" }, { jsonrpc: "2.0", id: ID, method: "account/rateLimits/read", params: {} }], reply: codex, signIn: ["codex", "login"] },
+  grok: { argv: ["grok", "agent", "stdio"], says: [{ ...initialize, params: { protocolVersion: 1, clientCapabilities: {} } }, { jsonrpc: "2.0", id: ID, method: "_x.ai/billing", params: {} }], reply: grok, signIn: ["grok", "login"] },
+  copilot: { argv: ["gh", "api", "copilot_internal/user"], reply: copilot, signIn: ["gh", "auth", "login"] },
+  antigravity: { argv: ["agy", "-p", "/usage", "--output-format", "json"], browses: true, reply: antigravity, signIn: ["agy"] },
+  amp: { argv: ["amp", "usage"], browses: true, reply: amp, signIn: ["amp", "login"] },
+  kiro: { argv: ["kiro-cli", "chat", "--no-interactive", "--agent-engine", "v2", "/usage"], browses: true, reply: kiro, signIn: ["kiro-cli", "login"] },
+  kimi: { argv: ["kimi", "web", "--json", "--no-open", "--port", "0"], visits: "/api/v1/oauth/usage", reply: kimi, signIn: ["kimi", "login"] },
+  omp: { argv: ["omp", "usage", "--json", "--redact"], reply: omp, signIn: ["omp"] },
+};
+
+export const knows = (key) => Object.hasOwn(PLAN, key);
+export const signInOf = (key) => PLAN[key].signIn;
+export const questions = (keys) => JSON.stringify(keys.map((key) => {
+  const { argv, says, visits, browses } = PLAN[key];
+  return { key, argv, says, visits, browses };
+}));
+export const planOf = (key, { text, errors, trouble }) => (trouble ? failed(trouble) : tryOr(() => PLAN[key].reply(text, errors), failed(NO_LIMITS)));
+
+export const mergePlans = (there, here) => [...there, ...here.filter(({ key }) => !there.some((plan) => plan.key === key))]
+  .map((plan) => (plan.trouble ? here.find(({ key, trouble }) => key === plan.key && !trouble) ?? plan : plan))
+  .toSorted((a, b) => a.name.localeCompare(b.name));
 
 export const toneOf = (used) => (used >= FULL ? "blocked" : used >= NEAR ? "working" : null);
 export const usedWords = (used) => `${Math.floor(used)}% used`;
 
 export const signedOut = ({ trouble }) => trouble === SIGNED_OUT;
 
+const hasRoom = ({ windows, credits }) => credits || (windows.some(({ used }) => used < FULL) && windows.every(({ used, oneModel }) => oneModel || used < FULL));
+
 export function roomOf(plans) {
   const read = plans.filter(({ windows, credits, trouble }) => !trouble && (windows.length || credits));
-  return { of: read.length, room: read.filter(({ windows, credits }) => credits || windows.every(({ used, oneModel }) => oneModel || used < FULL)).length };
+  return { of: read.length, room: read.filter(hasRoom).length };
 }
 
 export function keepWindows(plans, before = []) {

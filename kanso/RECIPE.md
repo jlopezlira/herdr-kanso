@@ -671,7 +671,7 @@ Left to right, then top to bottom. Sizes are px at zoom 1.
     `task_complete`), files whose write succeeded and commands run, and the last reply. A row: the prompt, its
     end time, the reply's first sentence, its length and files. Enter or a click opens it whole; Esc goes back.
   - `kanso-containers` (own mod): `docker ps -a`, `images`, `stats` in front.
-  - `kanso-limits` (own mod): plan limits; `node read.mjs` asks `claude` and `codex`.
+  - `kanso-limits` (own mod): plan limits; `node ask.mjs` asks each agent's own program, here and on the project's computer.
   - Mods: Herdr (Apache-2.0) via 0OZ/minimalistic; `"place": "none"`.
   - Own-folder imports only: `scripts/sync-share.mjs` copies shared files;
     `npm run sync:share -- --check` detects drift. Kdb batches same-tick calls;
