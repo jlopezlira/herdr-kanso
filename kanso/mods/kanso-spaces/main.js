@@ -772,9 +772,14 @@ export default class Spaces extends RetryingView {
     return providerLimits(withLimits(agents(), terminals()), Date.now());
   }
 
-  pickAgent(place, a) {
-    if (this.starting) return;
+  claimStart() {
+    const free = !this.starting;
     this.starting = true;
+    return free;
+  }
+
+  pickAgent(place, a) {
+    if (!this.claimStart()) return;
     const project = registry().find((p) => p.id === place.project) ?? null;
     const launch = viewerFor(place.machine).then(async (viewed) => {
       const argv = viewed(a?.run ?? null);
@@ -2372,8 +2377,7 @@ export default class Spaces extends RetryingView {
   }
 
   pickResume(place, c) {
-    if (this.starting) return;
-    this.starting = true;
+    if (!this.claimStart()) return;
     this.resumeOne(place, c).catch(notStarted(c.title)).finally(() => closeOverlay(props().overlay));
   }
 
