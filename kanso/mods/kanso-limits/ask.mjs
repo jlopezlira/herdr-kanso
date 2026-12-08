@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+import { text } from "node:stream/consumers";
 
 const ID = "kanso-limits";
 const ANSWER_MS = 12_000;
@@ -19,8 +20,8 @@ async function visit({ origin, token }, path) {
 }
 
 const ask = ({ argv: [command, ...args], says, visits }, env) => new Promise((resolve) => {
-  const child = spawn(command, args, { cwd: tmpdir(), env, shell: windows, stdio: [says ? "pipe" : "ignore", "pipe", "pipe"], windowsHide: true });
-  const heard = { text: [], errors: [] };
+  const stays = Boolean(says || visits);
+  const child = spawn(command, args, { cwd: tmpdir(), env, shell: windows, stdio: [says ? "pipe" : "ignore", "pipe", stays ? "ignore" : "pipe"], windowsHide: true });
   const end = (answer) => {
     clearTimeout(deadline);
     child.kill();
@@ -28,12 +29,15 @@ const ask = ({ argv: [command, ...args], says, visits }, env) => new Promise((re
   };
   const deadline = setTimeout(() => end({ trouble: "It did not answer." }), ANSWER_MS);
   child.on("error", (error) => end({ trouble: error.message }));
-  child.on("close", () => end(says || visits ? { trouble: "It closed without an answer." } : { text: heard.text.join("\n"), errors: heard.errors.join("\n") }));
-  createInterface({ input: child.stderr }).on("line", (line) => heard.errors.push(line));
+  if (!stays) {
+    Promise.all([text(child.stdout), text(child.stderr)]).then(([said, errors]) => end({ text: said, errors }), (error) => end({ trouble: error.message }));
+    return;
+  }
+  child.on("close", () => end({ trouble: "It closed without an answer." }));
   createInterface({ input: child.stdout }).on("line", (line) => {
-    heard.text.push(line);
-    if (says && mine(parsed(line))) end({ text: line, errors: "" });
-    if (visits && parsed(line)?.origin) visit(parsed(line), visits).then((text) => end({ text, errors: "" }), (error) => end({ trouble: error.message }));
+    const message = parsed(line);
+    if (says && mine(message)) end({ text: line, errors: "" });
+    if (visits && message?.origin) visit(message, visits).then((said) => end({ text: said, errors: "" }), (error) => end({ trouble: error.message }));
   });
   if (!says) return;
   child.stdin.on("error", () => {});

@@ -24,6 +24,11 @@ const answered = (plan, limits, credits = null) => {
   return windows.length || credits ? { plan: titled(plan), windows, credits, trouble: null } : failed(NO_LIMITS);
 };
 
+const resultOf = (text, read) => {
+  const { error, result } = parseOr(text);
+  return error ? failed(/authentication required/i.test(error.message) ? SIGNED_OUT : error.message) : read(result);
+};
+
 function claude(text) {
   const reply = parseOr(text).response;
   if (reply.subtype !== "success") return failed(reply.error ?? NO_LIMITS);
@@ -53,24 +58,20 @@ const codexCredits = ({ credits }) => {
   return left > 0 ? `${left} left` : null;
 };
 
-function codex(text) {
-  const { error, result } = parseOr(text);
-  if (error) return failed(/authentication required/i.test(error.message) ? SIGNED_OUT : error.message);
+const codex = (text) => resultOf(text, (result) => {
   const buckets = Object.values(result.rateLimitsByLimitId ?? {}).filter(Boolean);
   const listed = buckets.length ? buckets.toSorted((a, b) => Number(b.limitId === "codex") - Number(a.limitId === "codex")) : [result.rateLimits ?? {}];
   return answered(listed[0].planType, [...listed.flatMap(codexWindows), ...codexSpend(listed[0])], codexCredits(listed[0]));
-}
+});
 
-function grok(text) {
-  const { error, result } = parseOr(text);
-  if (error) return failed(/authentication required/i.test(error.message) ? SIGNED_OUT : error.message);
+const grok = (text) => resultOf(text, (result) => {
   const { currentPeriod: period, creditUsagePercent: share, monthlyLimit, used, billingPeriodEnd } = result.config;
   const quota = monthlyLimit?.val ?? 0;
   return answered(result.subscription_tier, [
     ...(period && (share !== undefined || quota <= 0) ? [limit(/WEEK/.test(period.type) ? "Week" : "Month", share ?? 0, at(period.end))] : []),
     ...(quota > 0 ? [limit("Month", (used?.val ?? 0) / quota * FULL, at(billingPeriodEnd))] : []),
   ]);
-}
+});
 
 function copilot(text, errors) {
   if (/gh auth login|HTTP 40[134]/.test(errors)) return failed(SIGNED_OUT);
