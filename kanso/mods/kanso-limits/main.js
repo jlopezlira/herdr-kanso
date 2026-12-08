@@ -8,8 +8,7 @@ import { section } from "./ui-section.js";
 import { emptyState, failureBlock, failureLine, metric } from "./kit.js";
 import { paths } from "./platform-paths.js";
 import { afterMount, bounded, clock, settled } from "./pure.js";
-import { resetWords } from "./limits-model.js";
-import { isDue, keepWindows, knows, mergePlans, planOf, questions, roomOf, signInOf, signedOut, toneOf, usedWords } from "./plans.js";
+import { isDue, keepWindows, knows, mergePlans, planOf, questions, resetsIn, roomOf, signInOf, signedOut, toneOf, usedWords } from "./plans.js";
 
 const KEPT = "kanso.limits";
 const SCRIPT = ["mods", "kanso-limits", "ask.mjs"];
@@ -50,7 +49,10 @@ export default class Limits extends View {
     this.failures = {};
     this.computer = computerNow();
     afterMount(cx, (cx) => this.look(cx));
-    cx.timer.every(TICK_MS, (cx) => this.look(cx));
+    cx.timer.every(TICK_MS, (cx) => {
+      this.look(cx);
+      cx.notify();
+    });
   }
 
   look(cx) {
@@ -93,7 +95,7 @@ export default class Limits extends View {
     return v_flex().w_full().gap(G.hair)
       .child(section(c, plan.name, plan.plan))
       .children(plan.windows.map(({ name, used, until }, i) => row(`limits-${plan.key}-${i}`, c, {
-        name, meta: { text: usedWords(used), tone: toneOf(used) }, second: until ? `Resets ${resetWords(until, now)}` : used ? null : "Not started",
+        name, meta: { text: usedWords(used), tone: toneOf(used) }, second: until ? resetsIn(until, now) : used ? null : "Not started",
       })))
       .when(Boolean(plan.credits), (el) => el.child(row(`limits-${plan.key}-credits`, c, { name: "Credits", meta: plan.credits })))
       .when(Boolean(plan.trouble), (el) => el.child(this.trouble(c, plan)));
