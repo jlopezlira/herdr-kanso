@@ -119,10 +119,10 @@ test("The reader asks each agent itself, from a file or sent whole to another co
   };
   await standIn("claude", "exit 3");
   await standIn("codex", `while read -r line; do case "$line" in *'"start"'*) echo noise; echo '{"id":"start"}';; *rateLimits*) echo '${JSON.stringify(codexPlus)}';; esac; done`);
-  const renewed = `${join(bin, "renewed")}-$$`, billed = { id: "kanso-limits", result: { config: { creditUsagePercent: 100, currentPeriod: { type: "WEEKLY", end: RESET } } } };
+  const renewed = `"${join(bin, "renewed")}-$$"`, billed = { id: "kanso-limits", result: { config: { creditUsagePercent: 100, currentPeriod: { type: "WEEKLY", end: RESET } } } };
   await standIn("grok", `while read -r line; do case "$line" in *'"start"'*) (sleep 0.3; touch ${renewed}; echo '{"id":"start"}') & ;; *billing*) if [ -e ${renewed} ]; then echo '${JSON.stringify(billed)}'; else echo '{"id":"kanso-limits","error":{"message":"Internal error"}}'; fi;; esac; done`);
   await standIn("amp", "xdg-open https://example.com; echo 'Signed in as jo'; echo 'Individual credits: $2 remaining'");
-  await standIn("xdg-open", `touch ${join(bin, "browser-opened")}`);
+  await standIn("xdg-open", `touch "${join(bin, "browser-opened")}"`);
   const env = { ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter) };
   const asks = questions(["claude", "codex", "grok", "amp"]);
   for (const program of [[asker], ["--input-type=module", "-e", await readFile(asker, "utf8")]]) {
