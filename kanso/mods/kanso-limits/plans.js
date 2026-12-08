@@ -6,6 +6,7 @@ export const FRESH_MS = 300_000;
 const ID = "kanso-limits";
 const FULL = 100;
 const NEAR = 80;
+const CENTS = 100;
 const DAY_MIN = 1440;
 const WEEK_MIN = 7 * DAY_MIN;
 const NO_LIMITS = "It gave no limits.";
@@ -65,12 +66,12 @@ const codex = (text) => resultOf(text, (result) => {
 });
 
 const grok = (text) => resultOf(text, (result) => {
-  const { currentPeriod: period, creditUsagePercent: share, monthlyLimit, used, billingPeriodEnd } = result.config;
-  const quota = monthlyLimit?.val ?? 0;
+  const { currentPeriod: period, creditUsagePercent: share, monthlyLimit, used, billingPeriodEnd, prepaidBalance } = result.config;
+  const quota = monthlyLimit?.val ?? 0, prepaid = prepaidBalance?.val ?? 0;
   return answered(result.subscription_tier, [
     ...(period && (share !== undefined || quota <= 0) ? [limit(/WEEK/.test(period.type) ? "Week" : "Month", share ?? 0, at(period.end))] : []),
     ...(quota > 0 ? [limit("Month", (used?.val ?? 0) / quota * FULL, at(billingPeriodEnd))] : []),
-  ]);
+  ], prepaid > 0 ? `$${(prepaid / CENTS).toFixed(2)} left` : null);
 });
 
 function copilot(text, errors) {
@@ -119,19 +120,11 @@ function kiro(text, errors) {
   return answered(plan?.trim().toLowerCase(), [limit("Month", of ? amount(used) / amount(of) * FULL : null, at(resets))]);
 }
 
-const KIMI = [["limit5h", "5 hours"], ["limit7d", "Week"], ["monthTotal", "Month"]];
-
-function kimi(text) {
-  const { data } = parseOr(text);
-  if (data.kind === "error") return failed(data.status === 401 ? SIGNED_OUT : data.message);
-  return answered("", KIMI.flatMap(([key, name]) => (data.quota.usages[key] ? [limit(name, data.quota.usages[key].usedRatio * FULL, at(data.quota.usages[key].resetAt))] : [])));
-}
-
 const ompUsed = ({ usedFraction, remainingFraction, used, limit: of }) => usedFraction ?? (of > 0 && used !== undefined ? used / of : remainingFraction === undefined ? undefined : 1 - remainingFraction);
 
 function omp(text) {
   const { reports } = parseOr(text);
-  return answered("", reports.flatMap(({ limits }) => limits.map(({ label, window, amount: of }) => limit(label, ompUsed(of) * FULL, at(window?.resetsAt), true))));
+  return answered("", reports.flatMap(({ provider, limits }) => limits.map(({ label, window, amount: of }) => limit(reports.length > 1 ? `${titled(provider)} ${label}` : label, ompUsed(of) * FULL, at(window?.resetsAt), true))));
 }
 
 const initialize = { jsonrpc: "2.0", id: "start", method: "initialize" };
@@ -142,22 +135,22 @@ const PLAN = {
   copilot: { argv: ["gh", "api", "copilot_internal/user"], reply: copilot, signIn: ["gh", "auth", "login"] },
   antigravity: { argv: ["agy", "-p", "/usage", "--output-format", "json"], browses: true, reply: antigravity, signIn: ["agy"] },
   amp: { argv: ["amp", "usage"], browses: true, reply: amp, signIn: ["amp", "login"] },
-  kiro: { argv: ["kiro-cli", "chat", "--no-interactive", "--agent-engine", "v2", "/usage"], browses: true, reply: kiro, signIn: ["kiro-cli", "login"] },
-  kimi: { argv: ["kimi", "web", "--json", "--no-open", "--port", "0"], visits: "/api/v1/oauth/usage", reply: kimi, signIn: ["kimi", "login"] },
+  kiro: { argv: ["kiro-cli", "chat", "--no-interactive", "--agent-engine", "v2", "/usage"], reply: kiro, signIn: ["kiro-cli", "login"] },
   omp: { argv: ["omp", "usage", "--json", "--redact"], reply: omp, signIn: ["omp"] },
 };
 
 export const knows = (key) => Object.hasOwn(PLAN, key);
 export const signInOf = (key) => PLAN[key].signIn;
 export const questions = (keys) => JSON.stringify(keys.map((key) => {
-  const { argv, says, visits, browses } = PLAN[key];
-  return { key, argv, says, visits, browses };
+  const { argv, says, browses } = PLAN[key];
+  return { key, argv, says, browses };
 }));
 export const planOf = (key, { text, errors, trouble }) => (trouble ? failed(trouble) : tryOr(() => PLAN[key].reply(text, errors), failed(NO_LIMITS)));
 
-export const mergePlans = (there, here) => [...there, ...here.filter(({ key }) => !there.some((plan) => plan.key === key))]
-  .map((plan) => (plan.trouble ? here.find(({ key, trouble }) => key === plan.key && !trouble) ?? plan : plan))
-  .toSorted((a, b) => a.name.localeCompare(b.name));
+export function mergePlans(there, here) {
+  const told = here.filter(({ trouble }) => !trouble), from = (list, key) => list.find((plan) => plan.key === key);
+  return [...there.map((plan) => (plan.trouble ? from(told, plan.key) ?? plan : plan)), ...told.filter(({ key }) => !from(there, key))].toSorted((a, b) => a.name.localeCompare(b.name));
+}
 
 export const toneOf = (used) => (used >= FULL ? "blocked" : used >= NEAR ? "working" : null);
 export const usedWords = (used) => `${Math.floor(used)}% used`;

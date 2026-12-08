@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { access, chmod, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -114,28 +112,23 @@ test("A plan has room left only while none of its general limits is used up", ()
 });
 
 test("The reader asks each agent itself, from a file or sent whole to another computer, and says which one did not answer", { skip: process.platform === "win32" && "The stand-in agents are shell scripts" }, async (t) => {
-  const bin = await temporary(t), quota = JSON.stringify({ code: 0, data: { kind: "ok", quota: { usages: { limit5h: { usedRatio: 0.5, resetAt: RESET } } } } });
+  const bin = await temporary(t);
   const standIn = async (name, body) => {
     await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
     await chmod(join(bin, name), 0o755);
   };
-  const server = createServer((request, response) => response.end(request.headers.authorization === "Bearer once" && request.url === "/api/v1/oauth/usage" ? quota : "{}")).listen(0, "127.0.0.1");
-  t.after(() => server.close());
-  await once(server, "listening");
   await standIn("claude", "exit 3");
   await standIn("codex", `while read -r line; do case "$line" in *rateLimits*) echo noise; echo '{"id":"start"}'; echo '${JSON.stringify(codexPlus)}';; esac; done`);
-  await standIn("kimi", `echo '{"origin":"http://127.0.0.1:${server.address().port}","token":"once"}'; exec sleep 30`);
   await standIn("amp", "xdg-open https://example.com; echo 'Signed in as jo'; echo 'Individual credits: $2 remaining'");
   await standIn("xdg-open", `touch ${join(bin, "browser-opened")}`);
   const env = { ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter) };
-  const asks = questions(["claude", "codex", "kimi", "amp"]);
+  const asks = questions(["claude", "codex", "amp"]);
   for (const program of [[asker], ["--input-type=module", "-e", await readFile(asker, "utf8")]]) {
     const { code, stdout, stderr } = await exec(process.execPath, [...program, asks], { env });
     assert.equal(code, 0, stderr);
     const answers = JSON.parse(stdout), plan = (key) => planOf(key, answers[key]);
     same(plan("claude"), noWindows("It closed without an answer."));
     same(plan("codex").windows, codexWindows);
-    same(plan("kimi").windows, [{ name: "5 hours", used: 50, until, oneModel: false }]);
     assert.equal(plan("amp").credits, "$2 left");
   }
   await assert.rejects(access(join(bin, "browser-opened")));
@@ -147,6 +140,10 @@ test("Grok shows the week's or the month's use and its reset, or that it is not 
   const says = (config) => said("grok", { id: "kanso-limits", result: { config, subscription_tier: "SuperGrok" } });
   const week = { type: "USAGE_PERIOD_TYPE_WEEKLY", end: RESET };
   same(says({ creditUsagePercent: 100, currentPeriod: week }), { plan: "SuperGrok", windows: [one("Week", 100)], credits: null, trouble: null });
+  const paid = says({ creditUsagePercent: 100, currentPeriod: week, prepaidBalance: { val: 2450 } });
+  assert.equal(paid.credits, "$24.50 left");
+  same(roomOf([paid]), { of: 1, room: 1 });
+  assert.equal(says({ creditUsagePercent: 100, currentPeriod: week, prepaidBalance: { val: 0 } }).credits, null);
   same(says({ currentPeriod: week }).windows, [one("Week", 0)]);
   same(says({ currentPeriod: week, monthlyLimit: { val: 200 }, used: { val: 50 }, billingPeriodEnd: RESET }).windows, [one("Month", 25)]);
   same(said("grok", { id: "kanso-limits", error: { message: "Authentication required" } }), noWindows(SIGNED_OUT));
@@ -172,21 +169,22 @@ test("Amp shows the plan's dollars, the free day's share and the credits left", 
   same(said("amp", "", "Please log in"), noWindows(SIGNED_OUT));
 });
 
-test("Kiro shows the month's credits and Kimi and oh-my-pi each limit they tell", () => {
+test("Kiro shows the month's credits, and oh-my-pi each provider's limits by name", () => {
   same(said("kiro", "", "Estimated Usage | resets on 2030-03-07 | KIRO PRO+\nCredits (250 of 1,000 covered in plan), 25%"), { plan: "Pro+", windows: [one("Month", 25, Date.parse("2030-03-07"))], credits: null, trouble: null });
   same(said("kiro", "Not logged in"), noWindows(SIGNED_OUT));
-  same(said("kimi", { data: { kind: "error", status: 401 } }), noWindows(SIGNED_OUT));
   same(said("omp", { reports: [{ limits: [{ label: "Claude 7 Day", window: { resetsAt: until }, amount: { usedFraction: 0.5 } }] }] }).windows, [one("Claude 7 Day", 50, until, true)]);
+  const report = (provider, usedFraction) => ({ provider, limits: [{ label: "5h limit", window: { resetsAt: until }, amount: { usedFraction } }] });
+  same(said("omp", { reports: [report("anthropic", 0.25), report("cursor", 0.75)] }).windows, [one("Anthropic 5h limit", 25, until, true), one("Cursor 5h limit", 75, until, true)]);
 });
 
 test("An answer no one expected says the agent gave no limits", () => {
-  for (const key of ["claude", "codex", "grok", "copilot", "antigravity", "amp", "kiro", "kimi", "omp"]) for (const text of ["", "null", "{}", "oops"]) same(said(key, text), noWindows("It gave no limits."));
+  for (const key of ["claude", "codex", "grok", "copilot", "antigravity", "amp", "kiro", "omp"]) for (const text of ["", "null", "{}", "oops"]) same(said(key, text), noWindows("It gave no limits."));
 });
 
 test("A plan the project's computer cannot tell is shown from this one", () => {
   const plan = (key, name, trouble = null, used = 10) => ({ key, name, windows: trouble ? [] : [{ used }], trouble });
-  const there = [plan("codex", "Codex", null, 50), plan("grok", "Grok", SIGNED_OUT)], here = [plan("grok", "Grok"), plan("codex", "Codex"), plan("claude", "Claude Code", "offline")];
-  same(mergePlans(there, here), [here[2], there[0], here[0]]);
+  const there = [plan("codex", "Codex", null, 50), plan("grok", "Grok", SIGNED_OUT)], here = [plan("grok", "Grok"), plan("codex", "Codex"), plan("claude", "Claude Code", SIGNED_OUT)];
+  same(mergePlans(there, here), [there[0], here[0]]);
   same(mergePlans(there, []), there);
 });
 
@@ -250,6 +248,13 @@ test("A project on a computer that does not answer shows this one's limits", asy
   const { words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
   assert.ok(words().includes("12% used"));
   assert.equal(words().includes("Could not read your limits"), false);
+});
+
+test("Not signed in on this computer alone offers no Sign in in another computer's project, where it would open", async () => {
+  const reply = (command, on) => (on ? told({ codex: codexPlus }) : told({ codex: codexOut, grok: { id: "kanso-limits", error: { message: "Authentication required" } } }));
+  const { words } = await openLimits({ reply, agents: [AGENTS[0], agent("grok", "Grok")], spaces: [{ ...space, machine: "desk" }] });
+  assert.ok(words().includes("12% used"));
+  assert.equal(words().includes("Sign in"), false);
 });
 
 test("Going to another computer and back while its limits are being read does not read them twice", async () => {

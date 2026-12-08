@@ -33,10 +33,11 @@ async function readOn(on) {
 }
 
 async function readPlans(computer) {
-  const read = await Promise.all((computer ? [computer, null] : [null]).map((on) => settled(() => readOn(on))));
-  if (read.every(({ ok }) => !ok)) throw read[0].error;
-  const [there, here = []] = read.map(({ ok, value }) => (ok ? value : []));
-  return mergePlans(there, here);
+  if (!computer) return mergePlans(await readOn(null), []);
+  const [there, here] = await Promise.all([computer, null].map((on) => settled(() => readOn(on))));
+  const plans = mergePlans(there.ok ? there.value : [], here.ok ? here.value : []);
+  if (!there.ok && !plans.length) throw there.error;
+  return plans;
 }
 
 export default class Limits extends View {

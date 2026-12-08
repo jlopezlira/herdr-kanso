@@ -117,7 +117,7 @@ On Windows, merge `kanso/keys.windows.json` into your Herdr keys instead of
   often. Run sends a command to the focused terminal or opens it in a new tab,
   and starts a prompt with the agent and the folder you chose. Made by Leangseu Kim.
 - **Limits.** A panel with how much of your plans you have used and when each limit
-  resets: Claude Code, Codex, Grok, Copilot, Antigravity, Amp, Kiro, Kimi and oh-my-pi,
+  resets: Claude Code, Codex, Grok, Copilot, Antigravity, Amp, Kiro and oh-my-pi,
   on whichever computer holds the project and on this one.
 - **Take over.** Open with… opens the pane's folder, worktree included, in your
   editor. Cmd+Alt+S hands a pane's work to another agent, or to every agent in
