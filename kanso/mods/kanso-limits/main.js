@@ -14,8 +14,8 @@ import { isDue, keepWindows, knows, mergePlans, planOf, questions, roomOf, signI
 const KEPT = "kanso.limits";
 const SCRIPT = ["mods", "kanso-limits", "ask.mjs"];
 const TICK_MS = 60_000;
-const EXEC_MS = 25_000;
-const READ_MS = 28_000;
+const EXEC_MS = 17_000;
+const READ_MS = 20_000;
 
 const spaceNow = () => spaces().find((space) => space.active);
 const computerNow = () => spaceNow()?.machine ?? "";

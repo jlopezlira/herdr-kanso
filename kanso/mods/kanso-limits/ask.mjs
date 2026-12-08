@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const ID = "kanso-limits";
-const ANSWER_MS = 20_000;
+const ANSWER_MS = 12_000;
 const BROWSERS = ["open", "xdg-open"];
 const windows = process.platform === "win32";
 
