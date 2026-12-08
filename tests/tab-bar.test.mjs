@@ -32,6 +32,15 @@ const panelsBar = async (panels) => {
 };
 const ROOM = 2 * 12 + 2 * (28 + 8) + 2 * 8 + 14 * 28 + 13 * 2;
 
+test("Drawing the tab bar reads the key table once, however many panels it shows", async (t) => {
+  const readKeys = t.mock.fn(() => [{ section: "layout:kanso", keys: "ctrl-1", action: "kanso-tabs.panel-1" }]);
+  const b = await bar({ readKeys });
+  readKeys.mock.resetCalls();
+  const root = b.view.render(b.cx);
+  assert.equal(readKeys.mock.callCount(), 1);
+  assert.ok(find(root, (el) => calls(el, "tooltip").some((call) => String(call[1]).includes("⌃1"))), "a panel's tip still carries its chord");
+});
+
 test("A tab out of view whose agent waits carries the blocked mark; working, done and the chosen tab carry none", async () => {
   const { tabMark } = await model();
   assert.equal(tabMark({ status: "blocked", active: false }), "blocked");
