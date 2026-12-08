@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [4.4.1] - 2026-12-08
+
+### Fixed
+
+- Picking an agent or Terminal from the + menu, or a conversation from Resume, opens its tab even when the computer takes a moment to answer: the menu stays until it opens. Before, the menu could close first and nothing opened. Thanks to @bnoll-lang, who reported it and found the cause. (#550)
+
 ## [4.4.0] - 2026-12-08
 
 ### Added

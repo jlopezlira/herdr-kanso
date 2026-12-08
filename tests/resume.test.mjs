@@ -332,16 +332,17 @@ const resumePopup = async (conversation, host = {}) => {
     home: () => home,
     ...host,
   });
-  const choose = async () => {
+  const choose = async (then = []) => {
     const timers = [], { cx } = timedContext(timers);
     const view = new Spaces();
     view.recentOn = async () => [conversation];
     view.openResume(place, cx);
     timers.find(([ms]) => ms === 0)[1](cx);
     await nextTurn();
-    const row = find(view.resumeView(KIT_NIGHT), (el) => arg(el, "accessibility_label") === conversation.title);
+    const menu = view.resumeView(KIT_NIGHT);
+    const [row, ...others] = [conversation.title, ...then].map((label) => find(menu, (el) => arg(el, "accessibility_label") === label));
     assert.ok(row, "Resume lists the conversation");
-    one(row, "on_click")({}, cx);
+    [row, ...others].forEach((el) => one(el, "on_click")({}, cx));
     await nextTurn();
     return texts(row);
   };
@@ -422,6 +423,23 @@ test("Two remote Resume choices start one space even while the computer is looki
   await nextTurn();
   assert.deepEqual(launches, ["space.new"], "Retry is allowed but the same conversation only opens once");
   assert.equal(knownAgents.mock.callCount(), 2, "Only the first attempt and one retry look up the agent");
+});
+
+test("Resume's menu stays open until the other computer answers and the conversation opens, whatever else is clicked meanwhile.", async () => {
+  const conversation = { id: ID, title: "Remote plan", program: "claude", cwd, machine: "lab" };
+  const lookup = Promise.withResolvers();
+  const steps = [];
+  const { choose, overlays } = await resumePopup(conversation, {
+    knownAgents: () => lookup.promise,
+    exec: async () => success("Win32NT"),
+    run: (command) => steps.push(command),
+    closeOverlay: () => steps.push("close"),
+  });
+  await choose([conversation.title, "Every project and computer\u2026"]);
+  assert.deepEqual({ steps, overlays }, { steps: [], overlays: [] });
+  lookup.resolve([{ key: "claude", installed: true, run: ["claude"] }]);
+  await nextTurn();
+  assert.deepEqual(steps, ["space.select", "tab.new", "close"]);
 });
 
 test("Resume waits for a lookup past the 12-second deadline and focuses the existing terminal.", async () => {

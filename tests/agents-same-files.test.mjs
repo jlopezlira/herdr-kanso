@@ -5,6 +5,7 @@ import { join, posix } from "node:path";
 import { load, same, success, failure, exec, gitOk, temporary, committedRepo, themed, KIT_NIGHT, drawingHost, texts, tipsOf, one, storeShared } from "./helpers.mjs";
 import { loadSpaces } from "./mod-fixtures.mjs";
 
+const PROJECTS = "kanso.registry";
 const root = "/projects/app";
 const nested = `${root}/.worktrees/topic`;
 const place = { space: "project", folder: root, machine: "", name: "App" };
@@ -219,6 +220,44 @@ test("The agent picker starts in the new worktree and says why, stays in a free 
     assert.equal(notice.title, expected.title);
     assert.ok(notice.body.includes(expected.body), notice.body);
   }
+});
+
+const menuChoice = async (place, agent, { host = {}, save = async () => {} } = {}) => {
+  const steps = [];
+  const { Spaces } = await loadSpaces({
+    ...storeShared({ [PROJECTS]: [{ id: place.project, name: place.name, folder: place.folder, machine: place.machine }] }),
+    props: () => ({ overlay: "new-tab" }),
+    run: (command) => steps.push(command),
+    notify: () => {},
+    closeOverlay: (id) => steps.push(`close ${id}`),
+    ...host,
+  });
+  const view = Object.assign(new Spaces(), { navStore: { kdb: { setProjectAgent: save, projects: async () => [] } } });
+  view.pickAgent(place, agent);
+  await new Promise(setImmediate);
+  return steps;
+};
+const opened = ["space.select", "tab.new", "close new-tab"];
+
+test("The + menu stays open until Git answers and the agent's tab opens, whether or not the project remembers the agent.", async () => {
+  const saves = { saved: async () => {}, "not saved": async () => { throw new Error("The database is locked."); } };
+  for (const [name, save] of Object.entries(saves)) {
+    const git = Promise.withResolvers();
+    const steps = await menuChoice({ ...place, project: "app" }, codex, { save, host: { exec: (command) => (command === "git" ? git.promise : Promise.resolve(success(""))) } });
+    assert.deepEqual(steps, [], `${name}: the menu waits for Git`);
+    git.resolve(failure("fatal: not a git repository"));
+    await new Promise(setImmediate);
+    assert.deepEqual(steps, opened, name);
+  }
+});
+
+test("The + menu stays open until the other computer answers and its Terminal tab opens.", async () => {
+  const answer = Promise.withResolvers();
+  const steps = await menuChoice({ ...place, project: "app", machine: "lab" }, null, { host: { exec: () => answer.promise } });
+  assert.deepEqual(steps, []);
+  answer.resolve(success("Win32NT"));
+  await new Promise(setImmediate);
+  assert.deepEqual(steps, opened);
 });
 
 test("Only a dirty file with at least two editors warns those editors, not a third agent who edited something else.", async () => {
