@@ -177,6 +177,15 @@ test("A project on another computer shows that computer's limits, read from kans
   same(await there({ pwsh: none, powershell: none, uname: success("Linux\n"), sh: success("/home/jo") }), { command: "node", args: ["/home/jo/.config/herdr-app/mods/kanso-limits/read.mjs", "codex"], on: "desk" });
 });
 
+test("A computer whose kansō has no Limits yet asks to update it, without Node's own error", async () => {
+  const stderr = "node:internal/modules/cjs/loader:1607\n  throw err;\n  ^\n\nError: Cannot find module '/home/jo/.config/herdr-app/mods/kanso-limits/read.mjs'\n    at node:internal";
+  const reply = (command) => ({ node: failure(stderr), uname: success("Linux\n"), sh: success("/home/jo") })[command] ?? failure("not found");
+  const { words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
+  const shown = words();
+  assert.ok(shown.includes("Update kansō on that computer."));
+  assert.equal(shown.some((word) => /loader|throw err/.test(word)), false);
+});
+
 test("Going to another computer and back while its limits are being read does not read them twice", async () => {
   const spaces = [space], state = { "kanso.limits": { "": { at: Date.now(), plans: [] } } };
   const { view, cx, asked, drain, words } = await openLimits({ answer: success(JSON.stringify({ codex: okPlan })), agents: [AGENTS[0]], spaces, state });

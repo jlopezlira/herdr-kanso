@@ -15,6 +15,7 @@ import { PLANS, isDue, keepWindows, roomOf, signedOut, toneOf, usedWords } from 
 
 const KEPT = "kanso.limits";
 const SCRIPT = ["mods", "kanso-limits", "read.mjs"];
+const NO_READER = /Cannot find module/;
 const TICK_MS = 60_000;
 const EXEC_MS = 25_000;
 const READ_MS = 28_000;
@@ -29,7 +30,7 @@ async function readPlans(computer) {
   const agents = (await knownAgents({ on })).filter(({ key, installed }) => installed && Object.hasOwn(PLANS, key));
   if (!agents.length) return [];
   const { code, stdout, stderr } = await exec("node", [await scriptOn(on), ...agents.map(({ key }) => key)], { on, timeout: EXEC_MS });
-  if (code !== 0) throw new Error(String(stderr).trim() || `node ended with code ${code}`);
+  if (code !== 0) throw new Error(on && NO_READER.test(stderr) ? "Update kansō on that computer." : String(stderr).trim() || `node ended with code ${code}`);
   const answers = JSON.parse(stdout);
   return agents.map(({ key, name }) => ({ key, name, ...answers[key] })).toSorted((a, b) => a.name.localeCompare(b.name));
 }
