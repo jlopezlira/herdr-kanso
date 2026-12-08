@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import {
   arg, chain, databaseTimer, drawingHost, failure, find, KIT_NIGHT, load, one, same, success, texts, timedContext,
@@ -59,6 +61,7 @@ const drawSnippets = async (db, host = {}, context = {}) => {
   };
   return {
     words: () => texts(page()),
+    disabled: (id) => one(control(id), "disabled"),
     click: (id) => one(control(id), "on_click")(null, cx),
     hover: (id) => one(control(id), "on_hover")(true, cx),
     type: (name, value) => input(name).type(value, cx),
@@ -66,6 +69,8 @@ const drawSnippets = async (db, host = {}, context = {}) => {
     drain,
   };
 };
+
+const loadApi = async () => (await load("kanso-panel/platform-snippets.js", ["snippetApi"])).snippetApi;
 
 const emptyPanel = async (t) => {
   const kdb = await temporaryKdb(t);
@@ -76,6 +81,12 @@ const createSnippet = async (panel, { name, body }) => {
   panel.click("snippet-new");
   for (const [field, value] of Object.entries({ name, body })) panel.type(field, value);
   panel.click("snippet-save");
+  await panel.drain();
+};
+
+const deleteSnippet = async (panel, id) => {
+  panel.hover("snippet-" + id);
+  panel.click(`snippet-${id}-tool-1`);
   await panel.drain();
 };
 
@@ -113,17 +124,42 @@ test("I can delete a snippet and Undo puts it back in the same place, even after
   assert.deepEqual(names(panel), expected);
 
   const middle = (await db.snippets()).find((entry) => entry.name === check.name);
-  const row = "snippet-" + middle.id;
-  panel.hover(row);
-  panel.click(row + "-tool-1");
-  await panel.drain();
+  await deleteSnippet(panel, middle.id);
   assert.deepEqual(names(panel), [clean.name, inspect.name]);
   same((await db.snippets()).map(({ name }) => name), [clean.name, inspect.name]);
 
-  panel.click("snippet-removed-undo");
+  panel.click(`snippet-removed-${middle.id}-undo`);
   await panel.drain();
   assert.deepEqual(names(panel), expected);
   assert.deepEqual(names(await drawSnippets(new Kdb(databaseTimer))), expected);
+});
+
+test("I can undo each snippet I deleted, not only the last one.", async (t) => {
+  const { db, Kdb, panel } = await emptyPanel(t);
+  const entries = [clean, check, inspect];
+  for (const entry of entries) await createSnippet(panel, entry);
+  const expected = entries.map(({ name }) => name);
+  const [first, second] = await db.snippets();
+  for (const { id } of [first, second]) await deleteSnippet(panel, id);
+  assert.deepEqual(snippetNames(panel, ...entries), [inspect.name]);
+
+  for (const { id } of [first, second]) {
+    panel.click(`snippet-removed-${id}-undo`);
+    await panel.drain();
+  }
+  assert.deepEqual(snippetNames(panel, ...entries), expected);
+  assert.deepEqual(snippetNames(await drawSnippets(new Kdb(databaseTimer)), ...entries), expected);
+});
+
+test("I cannot add a snippet until mine have been read.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  const read = t.mock.method(db, "snippets", async () => { throw new Error("database is locked"); });
+  const panel = await drawSnippets(db);
+  assert.equal(panel.disabled("snippet-new"), true);
+  assert.ok(panel.words().includes("Could not read your snippets"));
+  read.mock.restore();
+  const opened = await drawSnippets(db);
+  assert.equal(opened.disabled("snippet-new"), false);
 });
 
 test("A snippet I could not delete comes back and says so.", async (t) => {
@@ -186,6 +222,32 @@ test("I can run a command in a new tab, and a missing folder opens nothing and t
   assert.ok(panel.words().includes(missing + " is not a folder on this computer"));
 });
 
+for (const [where, at, folder] of [
+  ["starts where the terminal I focused is", "term-9", { folder: "/other/worktree" }],
+  ["leaves the folder to Herdr when that terminal is on another computer", "devbox/t9", {}],
+]) {
+  test(`A command in a new tab with no folder ${where}.`, async (t) => {
+    const { db } = await temporaryKdb(t);
+    await db.saveSnippet(saved(check, "new", { place: "new" }));
+    const run = t.mock.fn();
+    const focus = { space: space.id, pane: null, terminal: at, cwd: "/other/worktree" };
+    const panel = await drawSnippets(db, { run, focused: () => focus, panes: () => [] });
+    await startSnippet(panel, "new");
+    const [, { argv: _argv, ...target }] = run.mock.calls[0].arguments;
+    same(target, { name: check.name, space: space.id, ...folder });
+  });
+}
+
+test("The shell left open after a command in a new tab keeps its folder and its variables.", { skip: process.platform === "win32" }, async () => {
+  const snippetApi = await loadApi();
+  const [program, ...args] = snippetApi("linux").shell("cd /; export KANSO_MARK=kept");
+  const { stdout } = spawnSync(program, args, {
+    cwd: tmpdir(), input: 'echo "at=$PWD mark=$KANSO_MARK left=$KANSO_SNIPPET."\n', encoding: "utf8", timeout: 20000,
+    env: { PATH: process.env.PATH, HOME: tmpdir(), SHELL: "/bin/sh" },
+  });
+  assert.ok(stdout.includes("at=/ mark=kept left=."), stdout);
+});
+
 test("I can choose Copilot and a folder for a saved prompt and run it in a new tab in prompt mode.", async (t) => {
   const { db } = await temporaryKdb(t);
   const agents = [
@@ -224,7 +286,7 @@ test("I can copy a saved snippet with its line breaks intact.", async (t) => {
 });
 
 test("I can open folders and run commands using the Windows and POSIX forms.", async () => {
-  const { snippetApi } = await load("kanso-panel/platform-snippets.js", ["snippetApi"]);
+  const snippetApi = await loadApi();
   const path = "C:\\Sam's files\\work";
   const command = "echo 'two words'\necho done";
   const probes = [];

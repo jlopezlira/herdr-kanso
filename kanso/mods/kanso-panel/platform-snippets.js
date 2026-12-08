@@ -1,5 +1,8 @@
 import { powershell, psQuote } from "./platform-command.js";
 
+const STAY_OPEN = `trap : INT; eval "$KANSO_SNIPPET"; exec env -u KANSO_SNIPPET "$SHELL" -i`;
+const LAUNCH = `export SHELL="\${SHELL:-/bin/sh}" KANSO_SNIPPET="$1"; exec "$SHELL" -ilc '${STAY_OPEN}'`;
+
 export function snippetApi(platform, run) {
   const windows = platform === "windows";
   const folderThere = async (path) => (windows
@@ -7,6 +10,6 @@ export function snippetApi(platform, run) {
     : await run("test", ["-d", path])).code === 0;
   const shell = (command) => (windows
     ? ["powershell", "-NoExit", "-Command", command]
-    : ["sh", "-c", '"${SHELL:-sh}" -ilc "$1"; exec "${SHELL:-sh}" -il', "sh", command]);
+    : ["sh", "-c", LAUNCH, "sh", command]);
   return { folderThere, shell };
 }

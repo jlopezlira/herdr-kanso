@@ -11,6 +11,9 @@ export const kept = (snippet) => ({
   agent: isPrompt(snippet) ? snippet.agent : null, folder: opensTab(snippet) ? snippet.folder.trim() : "",
 });
 
+export const without = (list, { id }) => list.filter((s) => s.id !== id);
+export const inOrder = (list) => list.toSorted((a, b) => a.created - b.created);
+
 export const firstLine = (body) => body.trim().split("\n")[0];
 
 const ABSOLUTE = /^([\\/]|[a-z]:[\\/])/i;

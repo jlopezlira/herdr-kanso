@@ -12,10 +12,10 @@ import { backRow, listBones, pageHeader, scrollPage } from "./ui-page.js";
 import { homeOn, serviceOn } from "./platform-host.js";
 import { snippetApi } from "./platform-snippets.js";
 import { viewerFor } from "./platform-viewer.js";
-import { tilde } from "./lib.js";
+import { location, tilde } from "./lib.js";
 import { tryOrAsync } from "./pure.js";
 import { newId } from "./kdb.js";
-import { BLANK, KINDS, PLACES, firstLine, folderAt, isComplete, isPrompt, kept, opensTab, promptArgv } from "./snippets-model.js";
+import { BLANK, KINDS, PLACES, firstLine, folderAt, inOrder, isComplete, isPrompt, kept, opensTab, promptArgv, without } from "./snippets-model.js";
 
 const COPIED_MS = 1500;
 const activeSpace = () => spaces().find((s) => s.active) ?? null;
@@ -36,11 +36,16 @@ async function agentArgv(key, machine) {
   return (await viewerFor(machine))(promptArgv(agent.run));
 }
 
+const focusedFolder = (machine) => {
+  const { cwd, on } = location();
+  return on === machine ? cwd : null;
+};
+
 async function openIn(snippet) {
   const space = activeSpace(), machine = machineNow();
   const api = await serviceOn(snippetApi, machine);
-  const folder = snippet.folder ? folderAt(snippet.folder, await homeOn(machine)) : null;
-  if (folder && !(await api.folderThere(folder))) throw new Error(`${snippet.folder} is not a folder on ${machine ?? "this computer"}`);
+  const folder = snippet.folder ? folderAt(snippet.folder, await homeOn(machine)) : focusedFolder(machine);
+  if (snippet.folder && !(await api.folderThere(folder))) throw new Error(`${snippet.folder} is not a folder on ${machine ?? "this computer"}`);
   const starts = isPrompt(snippet) ? { argv: await agentArgv(snippet.agent, machine), task: snippet.body } : { argv: api.shell(snippet.body) };
   run("tab.new", { name: snippet.name, ...(space ? { space: space.id } : {}), ...(folder ? { folder } : {}), ...starts });
 }
@@ -53,7 +58,7 @@ export class Snippets {
     this.draft = null;
     this.agents = null;
     this.failure = null;
-    this.removed = null;
+    this.removed = [];
     this.pending = null;
     this.hovered = null;
     this.copied = null;
@@ -64,7 +69,7 @@ export class Snippets {
     cx.spawn(async (cx) => {
       const rows = await tryOrAsync(() => this.db.snippets());
       this.failure = rows ? null : { text: "Could not read your snippets", fix: "Try again", onClick: (next) => this.load(next) };
-      this.list = rows ?? this.list ?? [];
+      this.list = rows ?? this.list;
       cx.notify();
     });
   }
@@ -152,16 +157,14 @@ export class Snippets {
   }
 
   remove(snippet, cx) {
-    const at = this.list.findIndex((s) => s.id === snippet.id);
     this.draft = null;
-    this.removed = { snippet, at };
-    this.write(null, this.list.toSpliced(at, 1), `Could not delete ${snippet.name}`, cx, () => this.db.deleteSnippet(snippet.id), () => { this.removed = null; });
+    this.removed = [snippet, ...this.removed];
+    this.write(null, without(this.list, snippet), `Could not delete ${snippet.name}`, cx, () => this.db.deleteSnippet(snippet.id), () => { this.removed = without(this.removed, snippet); });
   }
 
-  restore(cx) {
-    const { removed } = this;
-    this.removed = null;
-    this.write(removed.snippet.id, this.list.toSpliced(removed.at, 0, removed.snippet), `Could not bring back ${removed.snippet.name}`, cx, () => this.db.saveSnippet(removed.snippet), () => { this.removed = removed; });
+  restore(snippet, cx) {
+    this.removed = without(this.removed, snippet);
+    this.write(snippet.id, inOrder([...this.list, snippet]), `Could not bring back ${snippet.name}`, cx, () => this.db.saveSnippet(snippet), () => { this.removed = [snippet, ...this.removed]; });
   }
 
   copy(snippet, cx) {
@@ -213,7 +216,7 @@ export class Snippets {
   skeleton(c) { return listBones(c); }
 
   body(c) {
-    if (!this.list) return this.skeleton(c);
+    if (!this.list) return this.failure ? div() : this.skeleton(c);
     if (this.list.length || this.failure) return v_flex().w_full().gap(G.hair).children(this.list.map((s) => this.snippetRow(s, c)));
     return emptyState({ text: "Keep the commands and prompts you use often", action: "New snippet" })("snippets-none", c, { onClick: (cx) => this.edit(null, cx) });
   }
@@ -223,9 +226,9 @@ export class Snippets {
     const failed = this.failure ? [stateBlock("snippets-failed", c, this.failure)] : [];
     if (this.draft) return scrollPage("kanso-snippets", c, true, (column) => column.child(this.editor(c)).children(failed));
     return scrollPage("kanso-snippets", c, true, (column) => column
-      .child(pageHeader(div().text_size(PR.title).text_color(c.text).child("Snippets"), [iconButton("snippet-new", "plus", "New snippet", (cx) => this.edit(null, cx), c)]))
+      .child(pageHeader(div().text_size(PR.title).text_color(c.text).child("Snippets"), [iconButton("snippet-new", "plus", "New snippet", (cx) => this.edit(null, cx), c, { disabled: !this.list })]))
       .children(failed)
-      .children(this.removed ? [undoLine("snippet-removed", `Deleted ${this.removed.snippet.name}`, (cx) => this.restore(cx), c)] : [])
+      .children(this.removed.map((s) => undoLine(`snippet-removed-${s.id}`, `Deleted ${s.name}`, (cx) => this.restore(s, cx), c)))
       .child(this.body(c)));
   }
 }
