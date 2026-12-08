@@ -111,24 +111,27 @@ test("A plan has room left only while none of its general limits is used up", ()
   same(roomOf([{ windows: codexWindows }, { windows: [{ used: 99.9 }] }, { windows: [] }]), { of: 2, room: 1 });
 });
 
-test("The reader asks each agent itself, from a file or sent whole to another computer, and says which one did not answer", { skip: process.platform === "win32" && "The stand-in agents are shell scripts" }, async (t) => {
+test("The reader asks each agent itself, from a file or sent whole to another computer, waits for one that renews its sign-in and says which one did not answer", { skip: process.platform === "win32" && "The stand-in agents are shell scripts" }, async (t) => {
   const bin = await temporary(t);
   const standIn = async (name, body) => {
     await writeFile(join(bin, name), `#!/bin/sh\n${body}\n`);
     await chmod(join(bin, name), 0o755);
   };
   await standIn("claude", "exit 3");
-  await standIn("codex", `while read -r line; do case "$line" in *rateLimits*) echo noise; echo '{"id":"start"}'; echo '${JSON.stringify(codexPlus)}';; esac; done`);
+  await standIn("codex", `while read -r line; do case "$line" in *'"start"'*) echo noise; echo '{"id":"start"}';; *rateLimits*) echo '${JSON.stringify(codexPlus)}';; esac; done`);
+  const renewed = `${join(bin, "renewed")}-$$`, billed = { id: "kanso-limits", result: { config: { creditUsagePercent: 100, currentPeriod: { type: "WEEKLY", end: RESET } } } };
+  await standIn("grok", `while read -r line; do case "$line" in *'"start"'*) (sleep 0.3; touch ${renewed}; echo '{"id":"start"}') & ;; *billing*) if [ -e ${renewed} ]; then echo '${JSON.stringify(billed)}'; else echo '{"id":"kanso-limits","error":{"message":"Internal error"}}'; fi;; esac; done`);
   await standIn("amp", "xdg-open https://example.com; echo 'Signed in as jo'; echo 'Individual credits: $2 remaining'");
   await standIn("xdg-open", `touch ${join(bin, "browser-opened")}`);
   const env = { ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter) };
-  const asks = questions(["claude", "codex", "amp"]);
+  const asks = questions(["claude", "codex", "grok", "amp"]);
   for (const program of [[asker], ["--input-type=module", "-e", await readFile(asker, "utf8")]]) {
     const { code, stdout, stderr } = await exec(process.execPath, [...program, asks], { env });
     assert.equal(code, 0, stderr);
     const answers = JSON.parse(stdout), plan = (key) => planOf(key, answers[key]);
     same(plan("claude"), noWindows("It closed without an answer."));
     same(plan("codex").windows, codexWindows);
+    same(plan("grok").windows, [one("Week", 100)]);
     assert.equal(plan("amp").credits, "$2 left");
   }
   await assert.rejects(access(join(bin, "browser-opened")));
