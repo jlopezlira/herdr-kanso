@@ -19,22 +19,22 @@ const claudeMax = claudeSays({ subscription_type: "max", rate_limits: {
 } });
 const bucket = { limitId: "codex", limitName: null, planType: "plus", primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: until / 1000 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: until / 1000 } };
 const codexPlus = codexSays({ result: { rateLimits: bucket, rateLimitsByLimitId: { codex: bucket } } });
-const codexWindows = [{ name: "5 hours", used: 12, until }, { name: "Week", used: 100, until }];
+const codexWindows = [{ name: "5 hours", used: 12, until, oneModel: false }, { name: "Week", used: 100, until, oneModel: false }];
 
 test("Claude Code's answer shows the 5-hour, weekly and one-model limits, each with its use and reset", () => {
-  same(PLANS.claude.reply(claudeMax), { plan: "Max", trouble: null, credits: null, windows: [{ name: "5 hours", used: 42, until }, { name: "Week", used: 91, until }, { name: "Opus week", used: 7, until }] });
+  same(PLANS.claude.reply(claudeMax), { plan: "Max", trouble: null, credits: null, windows: [{ name: "5 hours", used: 42, until, oneModel: false }, { name: "Week", used: 91, until, oneModel: false }, { name: "Opus week", used: 7, until, oneModel: true }] });
 });
 
 test("A Claude plan without a 5-hour limit shows only the limits it has", () => {
   const { windows } = PLANS.claude.reply(claudeSays({ subscription_type: "max", rate_limits: { five_hour: null, seven_day: { utilization: 0, resets_at: null } } }));
-  same(windows, [{ name: "Week", used: 0, until: null }]);
+  same(windows, [{ name: "Week", used: 0, until: null, oneModel: false }]);
 });
 
 test("Codex's answer shows each limit once, named by how long it lasts", () => {
   same(PLANS.codex.reply(codexPlus), { plan: "Plus", trouble: null, credits: null, windows: codexWindows });
   const spark = { ...bucket, limitId: "spark", limitName: "Spark", secondary: null };
   const { windows } = PLANS.codex.reply(codexSays({ result: { rateLimits: bucket, rateLimitsByLimitId: { spark, codex: bucket } } }));
-  same(windows, [...codexWindows, { name: "Spark 5 hours", used: 12, until }]);
+  same(windows, [...codexWindows, { name: "Spark 5 hours", used: 12, until, oneModel: true }]);
 });
 
 test("Codex's credits are read while there are any left", () => {
@@ -46,10 +46,26 @@ test("Codex's credits are read while there are any left", () => {
 
 test("A Codex plan with only credits or a spend limit shows them, and a limit without a name shows its id", () => {
   const says = (result) => PLANS.codex.reply(codexSays({ result })), bare = { ...bucket, primary: null, secondary: null };
-  same(says({ rateLimits: { ...bare, individualLimit: { limit: "100", used: "42", resetsAt: until / 1000 } } }).windows, [{ name: "Spend limit", used: 42, until }]);
+  same(says({ rateLimits: { ...bare, individualLimit: { limit: "100", used: "42", resetsAt: until / 1000 } } }).windows, [{ name: "Spend limit", used: 42, until, oneModel: false }]);
   same(says({ rateLimits: { ...bare, credits: { hasCredits: true, balance: "2.5" } } }), { plan: "Plus", windows: [], credits: "2 left", trouble: null });
   const spark = { ...bucket, limitId: "spark", secondary: null };
-  same(says({ rateLimitsByLimitId: { codex: bucket, spark } }).windows.at(-1), { name: "spark 5 hours", used: 12, until });
+  same(says({ rateLimitsByLimitId: { codex: bucket, spark } }).windows.at(-1), { name: "spark 5 hours", used: 12, until, oneModel: true });
+});
+
+test("One model's used-up limit does not use up the plan, as other models still work", () => {
+  const { windows: claude } = PLANS.claude.reply(claudeSays({ subscription_type: "max", rate_limits: { seven_day: { utilization: 30, resets_at: RESET }, model_scoped: [{ display_name: "Opus", utilization: 100, resets_at: RESET }] } }));
+  const general = { ...bucket, secondary: null }, spark = { ...general, limitId: "spark", primary: { ...bucket.primary, usedPercent: 100 } };
+  const { windows: codex } = PLANS.codex.reply(codexSays({ result: { rateLimitsByLimitId: { codex: general, spark } } }));
+  same(roomOf([{ windows: claude }, { windows: codex }]), { of: 2, room: 2 });
+});
+
+test("A read that fails for every plan keeps the rows and drops the room left, which is no longer known", async () => {
+  const state = { "kanso.limits": { "": { at: 0, plans: [{ key: "codex", name: "Codex", ...okPlan }] } } };
+  const { words } = await openLimits({ answer: failure("Reader gone"), agents: [AGENTS[0]], state });
+  const shown = words();
+  assert.ok(shown.includes("Could not read your limits"));
+  assert.ok(shown.includes("12% used"));
+  assert.equal(shown.includes("With room left"), false);
 });
 
 test("A plan whose last read failed is not counted as having room", () => {
@@ -90,7 +106,7 @@ test("A read that fails keeps the limits read before it, and signing out drops t
   same(keepWindows([{ key: "codex", ...noWindows(SIGNED_OUT) }], before), [{ key: "codex", ...noWindows(SIGNED_OUT) }]);
 });
 
-test("A plan has room left only while none of its limits is used up", () => {
+test("A plan has room left only while none of its general limits is used up", () => {
   same(roomOf([{ windows: codexWindows }, { windows: [{ used: 99.9 }] }, { windows: [] }]), { of: 2, room: 1 });
 });
 

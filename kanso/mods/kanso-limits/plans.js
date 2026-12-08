@@ -14,10 +14,10 @@ const at = (iso) => Date.parse(iso ?? "") || null;
 
 export const failed = (reason) => ({ plan: "", windows: [], credits: null, trouble: String(reason) });
 
-const claudeWindow = (name, { utilization, resets_at: resets }) => ({ name, used: utilization, until: at(resets) });
+const claudeWindow = (name, { utilization, resets_at: resets }, oneModel) => ({ name, used: utilization, until: at(resets), oneModel });
 const claudeWindows = ({ five_hour: session, seven_day: week, model_scoped: models }) => [
-  ["5 hours", session], ["Week", week], ...(models ?? []).map((model) => [`${model.display_name} week`, model]),
-].flatMap(([name, window]) => (window ? [claudeWindow(name, window)] : [])).filter(usable);
+  ["5 hours", session, false], ["Week", week, false], ...(models ?? []).map((model) => [`${model.display_name} week`, model, true]),
+].flatMap(([name, window, oneModel]) => (window ? [claudeWindow(name, window, oneModel)] : [])).filter(usable);
 
 function claudeReply(message) {
   const reply = message?.type === "control_response" ? message.response : null;
@@ -37,9 +37,9 @@ const spanOf = (minutes) => {
 const secondsAt = (seconds) => (seconds ? seconds * 1000 : null);
 const codexWindows = ({ limitId, limitName, primary, secondary }, i) => [primary, secondary].filter(Boolean).map((w) => {
   const bucket = limitName ?? (i > 0 ? limitId : null), span = w.windowDurationMins ? spanOf(w.windowDurationMins) : "Limit";
-  return { name: bucket ? `${bucket} ${span.toLowerCase()}` : span, used: w.usedPercent, until: secondsAt(w.resetsAt) };
+  return { name: bucket ? `${bucket} ${span.toLowerCase()}` : span, used: w.usedPercent, until: secondsAt(w.resetsAt), oneModel: i > 0 };
 });
-const codexSpend = ({ individualLimit: cap }) => (cap?.limit > 0 ? [{ name: "Spend limit", used: cap.used / cap.limit * 100, until: secondsAt(cap.resetsAt) }] : []);
+const codexSpend = ({ individualLimit: cap }) => (cap?.limit > 0 ? [{ name: "Spend limit", used: cap.used / cap.limit * 100, until: secondsAt(cap.resetsAt), oneModel: false }] : []);
 
 const codexCredits = ({ credits }) => {
   if (!credits?.hasCredits) return null;
@@ -79,7 +79,7 @@ export const signedOut = ({ trouble }) => trouble === SIGNED_OUT;
 
 export function roomOf(plans) {
   const read = plans.filter(({ windows, credits, trouble }) => !trouble && (windows.length || credits));
-  return { of: read.length, room: read.filter(({ windows, credits }) => credits || windows.every(({ used }) => used < FULL)).length };
+  return { of: read.length, room: read.filter(({ windows, credits }) => credits || windows.every(({ used, oneModel }) => oneModel || used < FULL)).length };
 }
 
 export function keepWindows(plans, before = []) {

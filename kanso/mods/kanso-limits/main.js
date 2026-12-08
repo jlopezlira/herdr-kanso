@@ -90,10 +90,10 @@ export default class Limits extends View {
       .when(Boolean(plan.trouble), (el) => el.child(this.trouble(c, plan)));
   }
 
-  body(c, narrow, plans) {
+  body(c, narrow, plans, failed) {
     if (!plans.length) return emptyState({ icon: "lu-gauge", text: "No Claude Code or Codex to read limits from." })("limits-empty", c);
     return pageSections(narrow)
-      .when(roomOf(plans).of > 0, (el) => el.child(this.hero(c, plans)))
+      .when(!failed && roomOf(plans).of > 0, (el) => el.child(this.hero(c, plans)))
       .children(plans.map((plan) => this.plan(c, plan, Date.now())));
   }
 
@@ -113,6 +113,6 @@ export default class Limits extends View {
       .child(pageHeader(div().text_size(narrow ? PR.title : T.page).text_color(c.text).child("Limits"), [refresh]))
       .when(Boolean(failure), (el) => el.child(failureBlock({ text: "Could not read your limits", source: failure, fix: "Try again" })("limits-failed", c, { onClick: (cx) => this.read(cx) })))
       .when(!kept && !failure, (el) => el.child(listBones(c)))
-      .when(Boolean(kept), (el) => el.child(this.body(c, narrow, kept.plans))));
+      .when(Boolean(kept), (el) => el.child(this.body(c, narrow, kept.plans, Boolean(failure)))));
   }
 }
