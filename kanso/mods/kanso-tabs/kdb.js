@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS panel_state(project TEXT NOT NULL, panel TEXT NOT NUL
 CREATE TABLE IF NOT EXISTS machines_off(name TEXT PRIMARY KEY, target TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', session TEXT NOT NULL DEFAULT '', temporary INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS computer_alias(route TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL, pending INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS todos(id TEXT PRIMARY KEY, project TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, done_at INTEGER, by TEXT);
+CREATE TABLE IF NOT EXISTS snippets(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, place TEXT NOT NULL, agent TEXT, folder TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS schedule_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, schedule TEXT NOT NULL, at INTEGER NOT NULL, ok INTEGER NOT NULL, why TEXT);
 CREATE INDEX IF NOT EXISTS schedule_runs_schedule ON schedule_runs(schedule, id);
 CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, project TEXT NOT NULL, agent TEXT NOT NULL, agent_name TEXT, run TEXT NOT NULL, prompt TEXT NOT NULL, when_json TEXT NOT NULL, tree INTEGER NOT NULL DEFAULT 0, base TEXT, paused INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);
@@ -368,6 +369,12 @@ export class Kdb extends Database {
   clearPanelState(project, panel) {
     return this.run(`DELETE FROM panel_state WHERE project=${q(project)} AND panel=${q(panel)};`);
   }
+  snippets() { return this.read("SELECT * FROM snippets ORDER BY created, rowid;"); }
+  saveSnippet(s, now = Date.now()) {
+    return this.run(`INSERT INTO snippets(id,name,kind,body,place,agent,folder,created) VALUES(${[s.id, s.name, s.kind, s.body, s.place, s.agent, s.folder].map(q).join(",")},${n(s.created ?? now)})
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,body=excluded.body,place=excluded.place,agent=excluded.agent,folder=excluded.folder;`);
+  }
+  deleteSnippet(id) { return this.run(`DELETE FROM snippets WHERE id=${q(id)};`); }
   schedules() { return this.read("SELECT * FROM schedules ORDER BY created;"); }
   saveSchedule(s, now = Date.now()) {
     return this.run(`INSERT INTO schedules(id,project,agent,agent_name,run,prompt,when_json,tree,base,paused,created,updated)
