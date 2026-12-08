@@ -234,6 +234,7 @@ the stable `vX.Y.Z`. Docs do not bump the version. How to work on it:
 ## Credits and license
 
 The idea of a simulator panel beside the agent came from herdr-sim by Robert Soriano.
+The idea of a panel with each plan's limits came from the Agents panel of Omarchy.
 
 Grown out of the mods shipped with Herdr; [NOTICE](NOTICE) says who changed
 what. Contributors: Iván Campaña ([icampana](https://github.com/icampana)),

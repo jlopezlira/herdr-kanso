@@ -9,10 +9,10 @@ const WEEK_MIN = 7 * DAY_MIN;
 
 const titled = (word) => (word ? word[0].toUpperCase() + word.slice(1) : "");
 const usable = ({ used }) => typeof used === "number" && Number.isFinite(used);
-const answered = (plan, windows) => (windows.length ? { plan: titled(plan), windows, trouble: null } : failed("It gave no limits."));
+const answered = (plan, windows, credits = null) => (windows.length || credits ? { plan: titled(plan), windows, credits, trouble: null } : failed("It gave no limits."));
 const at = (iso) => Date.parse(iso ?? "") || null;
 
-export const failed = (reason) => ({ plan: "", windows: [], trouble: String(reason) });
+export const failed = (reason) => ({ plan: "", windows: [], credits: null, trouble: String(reason) });
 
 const claudeWindow = (name, { utilization, resets_at: resets }) => ({ name, used: utilization, until: at(resets) });
 const claudeWindows = ({ five_hour: session, seven_day: week, model_scoped: models }) => [
@@ -34,10 +34,19 @@ const spanOf = (minutes) => {
   return minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`;
 };
 
-const codexWindows = ({ limitName, primary, secondary }) => [primary, secondary].filter(Boolean).map((w) => {
-  const span = w.windowDurationMins ? spanOf(w.windowDurationMins) : "Limit";
-  return { name: limitName ? `${limitName} ${span.toLowerCase()}` : span, used: w.usedPercent, until: w.resetsAt ? w.resetsAt * 1000 : null };
+const secondsAt = (seconds) => (seconds ? seconds * 1000 : null);
+const codexWindows = ({ limitId, limitName, primary, secondary }, i) => [primary, secondary].filter(Boolean).map((w) => {
+  const bucket = limitName ?? (i > 0 ? limitId : null), span = w.windowDurationMins ? spanOf(w.windowDurationMins) : "Limit";
+  return { name: bucket ? `${bucket} ${span.toLowerCase()}` : span, used: w.usedPercent, until: secondsAt(w.resetsAt) };
 });
+const codexSpend = ({ individualLimit: cap }) => (cap?.limit > 0 ? [{ name: "Spend limit", used: cap.used / cap.limit * 100, until: secondsAt(cap.resetsAt) }] : []);
+
+const codexCredits = ({ credits }) => {
+  if (!credits?.hasCredits) return null;
+  if (credits.unlimited) return "Unlimited";
+  const left = Math.floor(Number(credits.balance));
+  return left > 0 ? `${left} left` : null;
+};
 
 function codexReply(message) {
   if (message?.id !== ID) return null;
@@ -45,7 +54,7 @@ function codexReply(message) {
   const { rateLimits: general, rateLimitsByLimitId: byId } = message.result ?? {};
   const buckets = Object.values(byId ?? {}).filter(Boolean);
   const listed = buckets.length ? buckets.toSorted((a, b) => Number(b.limitId === "codex") - Number(a.limitId === "codex")) : [general ?? {}];
-  return answered(listed[0].planType, listed.flatMap(codexWindows).filter(usable));
+  return answered(listed[0].planType, [...listed.flatMap(codexWindows), ...codexSpend(listed[0])].filter(usable), codexCredits(listed[0]));
 }
 
 export const PLANS = Object.freeze({
@@ -69,14 +78,14 @@ export const usedWords = (used) => `${Math.floor(used)}% used`;
 export const signedOut = ({ trouble }) => trouble === SIGNED_OUT;
 
 export function roomOf(plans) {
-  const read = plans.filter(({ windows }) => windows.length);
-  return { of: read.length, room: read.filter(({ windows }) => windows.every(({ used }) => used < FULL)).length };
+  const read = plans.filter(({ windows, credits, trouble }) => !trouble && (windows.length || credits));
+  return { of: read.length, room: read.filter(({ windows, credits }) => credits || windows.every(({ used }) => used < FULL)).length };
 }
 
 export function keepWindows(plans, before = []) {
   return plans.map((plan) => {
     const old = before.find(({ key }) => key === plan.key);
-    return plan.trouble && !signedOut(plan) && old ? { ...plan, plan: old.plan, windows: old.windows } : plan;
+    return plan.trouble && !signedOut(plan) && old ? { ...plan, plan: old.plan, windows: old.windows, credits: old.credits } : plan;
   });
 }
 

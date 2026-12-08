@@ -27,7 +27,7 @@ the branch's rules.
 
 ### Added
 
-- Limits, a new panel: how much of your Claude Code and Codex plans you have used and when each limit resets, the 5-hour one and the weekly ones. It asks Claude Code and Codex themselves, on the computer of the project you are in, so kansō reads no password or token.
+- Limits, a new panel: how much of your Claude Code and Codex plans you have used and when each limit resets, the 5-hour one and the weekly ones, and the Codex credits you have left. It asks Claude Code and Codex themselves, on the computer of the project you are in, so kansō reads no password or token.
 
 ## [4.3.0] - 2026-12-08
 

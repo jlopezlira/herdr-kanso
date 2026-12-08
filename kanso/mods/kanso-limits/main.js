@@ -6,18 +6,20 @@ import { heroHeading, heroStack, listBones, pageHeader, pageSections, refreshToo
 import { row } from "./ui-row.js";
 import { section } from "./ui-section.js";
 import { emptyState, failureBlock, failureLine, metric } from "./kit.js";
-import { paths } from "./platform-paths.js";
+import { appHomeDir, paths } from "./platform-paths.js";
+import { serviceOn } from "./platform-host.js";
+import { systemApi } from "./platform-system.js";
 import { afterMount, bounded, clock, settled } from "./pure.js";
 import { resetWords } from "./limits-model.js";
 import { PLANS, isDue, keepWindows, roomOf, signedOut, toneOf, usedWords } from "./plans.js";
 
 const KEPT = "kanso.limits";
 const SCRIPT = ["mods", "kanso-limits", "read.mjs"];
-const REMOTE_HOME = ".config/herdr-app";
 const TICK_MS = 60_000;
 const EXEC_MS = 25_000;
 const READ_MS = 28_000;
 
+const scriptOn = async (on) => paths.join(on ? await serviceOn(async (platform, run) => appHomeDir(platform, await systemApi(platform, run).userHome()), on) : appHome(), ...SCRIPT);
 const spaceNow = () => spaces().find((space) => space.active);
 const computerNow = () => spaceNow()?.machine ?? "";
 const keptOn = (computer) => shared(KEPT)?.[computer] ?? null;
@@ -26,8 +28,7 @@ async function readPlans(computer) {
   const on = computer || null;
   const agents = (await knownAgents({ on })).filter(({ key, installed }) => installed && Object.hasOwn(PLANS, key));
   if (!agents.length) return [];
-  const script = on ? [REMOTE_HOME, ...SCRIPT].join("/") : paths.join(appHome(), ...SCRIPT);
-  const { code, stdout, stderr } = await exec("node", [script, ...agents.map(({ key }) => key)], { on, timeout: EXEC_MS });
+  const { code, stdout, stderr } = await exec("node", [await scriptOn(on), ...agents.map(({ key }) => key)], { on, timeout: EXEC_MS });
   if (code !== 0) throw new Error(String(stderr).trim() || `node ended with code ${code}`);
   const answers = JSON.parse(stdout);
   return agents.map(({ key, name }) => ({ key, name, ...answers[key] })).toSorted((a, b) => a.name.localeCompare(b.name));
@@ -36,8 +37,8 @@ async function readPlans(computer) {
 export default class Limits extends View {
   init(_props, cx) {
     this.width = 368;
-    this.reading = null;
-    this.failure = null;
+    this.reading = new Set();
+    this.failures = {};
     this.computer = computerNow();
     afterMount(cx, (cx) => this.look(cx));
     cx.timer.every(TICK_MS, (cx) => this.look(cx));
@@ -50,13 +51,13 @@ export default class Limits extends View {
 
   read(cx) {
     const computer = computerNow();
-    if (this.reading === computer) return;
-    this.reading = computer;
+    if (this.reading.has(computer)) return;
+    this.reading.add(computer);
     cx.notify();
     cx.spawn(async (cx) => {
       const got = await bounded(settled(() => readPlans(computer)), cx.timer, READ_MS);
-      if (this.reading === computer) this.reading = null;
-      this.failure = got.ok ? null : { computer, source: got.late ? "It did not answer." : String(got.error?.message ?? got.error) };
+      this.reading.delete(computer);
+      this.failures = { ...this.failures, [computer]: got.ok ? null : got.late ? "It did not answer." : String(got.error?.message ?? got.error) };
       if (got.ok) setShared(KEPT, { ...shared(KEPT), [computer]: { at: Date.now(), plans: keepWindows(got.value, keptOn(computer)?.plans) } });
       cx.notify();
     });
@@ -85,6 +86,7 @@ export default class Limits extends View {
       .children(plan.windows.map(({ name, used, until }, i) => row(`limits-${plan.key}-${i}`, c, {
         name, meta: { text: usedWords(used), tone: toneOf(used) }, second: until ? `Resets ${resetWords(until, now)}` : "Not started",
       })))
+      .when(Boolean(plan.credits), (el) => el.child(row(`limits-${plan.key}-credits`, c, { name: "Credits", meta: plan.credits })))
       .when(Boolean(plan.trouble), (el) => el.child(this.trouble(c, plan)));
   }
 
@@ -105,11 +107,11 @@ export default class Limits extends View {
   render(cx) {
     this.moved(cx);
     const c = tokens(theme()), narrow = (this.width || 368) < 560;
-    const kept = keptOn(this.computer), failure = this.failure?.computer === this.computer ? this.failure : null;
-    const refresh = refreshTool("limits-refresh", c, { busy: this.reading === this.computer, working: "Reading your limits", stamp: kept ? clock(kept.at) : "" }, (cx) => this.read(cx));
+    const kept = keptOn(this.computer), failure = this.failures[this.computer] ?? null;
+    const refresh = refreshTool("limits-refresh", c, { busy: this.reading.has(this.computer), working: "Reading your limits", stamp: kept ? clock(kept.at) : "" }, (cx) => this.read(cx));
     return scrollPage.call(this, "kanso-limits", c, narrow, (column) => column
       .child(pageHeader(div().text_size(narrow ? PR.title : T.page).text_color(c.text).child("Limits"), [refresh]))
-      .when(Boolean(failure), (el) => el.child(failureBlock({ text: "Could not read your limits", source: failure.source, fix: "Try again" })("limits-failed", c, { onClick: (cx) => this.read(cx) })))
+      .when(Boolean(failure), (el) => el.child(failureBlock({ text: "Could not read your limits", source: failure, fix: "Try again" })("limits-failed", c, { onClick: (cx) => this.read(cx) })))
       .when(!kept && !failure, (el) => el.child(listBones(c)))
       .when(Boolean(kept), (el) => el.child(this.body(c, narrow, kept.plans))));
   }

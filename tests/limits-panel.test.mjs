@@ -10,7 +10,7 @@ const reader = fileURLToPath(new URL("../kanso/mods/kanso-limits/read.mjs", impo
 
 const RESET = "2030-03-07T18:00:00.000Z";
 const until = Date.parse(RESET);
-const noWindows = (trouble) => ({ plan: "", windows: [], trouble });
+const noWindows = (trouble) => ({ plan: "", windows: [], credits: null, trouble });
 const claudeSays = (response) => ({ type: "control_response", response: { subtype: "success", request_id: "kanso-limits", response } });
 const codexSays = (said) => ({ id: "kanso-limits", ...said });
 const claudeMax = claudeSays({ subscription_type: "max", rate_limits: {
@@ -22,7 +22,7 @@ const codexPlus = codexSays({ result: { rateLimits: bucket, rateLimitsByLimitId:
 const codexWindows = [{ name: "5 hours", used: 12, until }, { name: "Week", used: 100, until }];
 
 test("Claude Code's answer shows the 5-hour, weekly and one-model limits, each with its use and reset", () => {
-  same(PLANS.claude.reply(claudeMax), { plan: "Max", trouble: null, windows: [{ name: "5 hours", used: 42, until }, { name: "Week", used: 91, until }, { name: "Opus week", used: 7, until }] });
+  same(PLANS.claude.reply(claudeMax), { plan: "Max", trouble: null, credits: null, windows: [{ name: "5 hours", used: 42, until }, { name: "Week", used: 91, until }, { name: "Opus week", used: 7, until }] });
 });
 
 test("A Claude plan without a 5-hour limit shows only the limits it has", () => {
@@ -31,10 +31,38 @@ test("A Claude plan without a 5-hour limit shows only the limits it has", () => 
 });
 
 test("Codex's answer shows each limit once, named by how long it lasts", () => {
-  same(PLANS.codex.reply(codexPlus), { plan: "Plus", trouble: null, windows: codexWindows });
+  same(PLANS.codex.reply(codexPlus), { plan: "Plus", trouble: null, credits: null, windows: codexWindows });
   const spark = { ...bucket, limitId: "spark", limitName: "Spark", secondary: null };
   const { windows } = PLANS.codex.reply(codexSays({ result: { rateLimits: bucket, rateLimitsByLimitId: { spark, codex: bucket } } }));
   same(windows, [...codexWindows, { name: "Spark 5 hours", used: 12, until }]);
+});
+
+test("Codex's credits are read while there are any left", () => {
+  const credited = (credits) => PLANS.codex.reply(codexSays({ result: { rateLimits: { ...bucket, credits } } })).credits;
+  assert.equal(credited({ hasCredits: true, unlimited: false, balance: "18134.73" }), "18134 left");
+  assert.equal(credited({ hasCredits: true, unlimited: true, balance: null }), "Unlimited");
+  for (const none of [null, { hasCredits: false, unlimited: false, balance: "0" }, { hasCredits: true, unlimited: false, balance: "0.4" }, { hasCredits: true, unlimited: false, balance: null }]) assert.equal(credited(none), null);
+});
+
+test("A Codex plan with only credits or a spend limit shows them, and a limit without a name shows its id", () => {
+  const says = (result) => PLANS.codex.reply(codexSays({ result })), bare = { ...bucket, primary: null, secondary: null };
+  same(says({ rateLimits: { ...bare, individualLimit: { limit: "100", used: "42", resetsAt: until / 1000 } } }).windows, [{ name: "Spend limit", used: 42, until }]);
+  same(says({ rateLimits: { ...bare, credits: { hasCredits: true, balance: "2.5" } } }), { plan: "Plus", windows: [], credits: "2 left", trouble: null });
+  const spark = { ...bucket, limitId: "spark", secondary: null };
+  same(says({ rateLimitsByLimitId: { codex: bucket, spark } }).windows.at(-1), { name: "spark 5 hours", used: 12, until });
+});
+
+test("A plan whose last read failed is not counted as having room", () => {
+  same(roomOf([{ windows: [{ used: 10 }], trouble: "offline" }, { windows: [{ used: 10 }], trouble: null }]), { of: 1, room: 1 });
+});
+
+test("A plan with a used-up limit still has room while it has credits, and shows them", async () => {
+  const paid = { ...okPlan, credits: "18134 left" };
+  same(roomOf([paid]), { of: 1, room: 1 });
+  same(keepWindows([{ key: "codex", ...noWindows("offline") }], [{ key: "codex", ...paid }])[0].credits, "18134 left");
+  const { words } = await openLimits({ answer: success(JSON.stringify({ codex: paid })), agents: [AGENTS[0]] });
+  const shown = words();
+  for (const word of ["1", "of 1 plan", "100% used", "Credits", "18134 left"]) assert.ok(shown.includes(word), word);
 });
 
 test("An agent not signed in says so, and one that refuses gives its reason", () => {
@@ -57,7 +85,7 @@ test("Limits are read again after five minutes, once one resets, and while an ag
 });
 
 test("A read that fails keeps the limits read before it, and signing out drops them", () => {
-  const before = [{ key: "codex", plan: "Plus", windows: codexWindows, trouble: null }];
+  const before = [{ key: "codex", plan: "Plus", windows: codexWindows, credits: null, trouble: null }];
   same(keepWindows([{ key: "codex", ...noWindows("offline") }], before), [{ ...before[0], trouble: "offline" }]);
   same(keepWindows([{ key: "codex", ...noWindows(SIGNED_OUT) }], before), [{ key: "codex", ...noWindows(SIGNED_OUT) }]);
 });
@@ -77,7 +105,7 @@ test("The reader asks each agent itself and says which one did not answer", { sk
   const env = { ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter) };
   const { code, stdout, stderr } = await exec(process.execPath, [reader, "claude", "codex", "unknown"], { env });
   assert.equal(code, 0, stderr);
-  same(JSON.parse(stdout), { claude: noWindows("It closed without an answer."), codex: { plan: "Plus", windows: codexWindows, trouble: null } });
+  same(JSON.parse(stdout), { claude: noWindows("It closed without an answer."), codex: { plan: "Plus", windows: codexWindows, credits: null, trouble: null } });
 });
 
 const agent = (key, name, installed = true) => ({ key, name, installed });
@@ -85,14 +113,14 @@ const AGENTS = [agent("codex", "Codex"), agent("claude", "Claude Code"), agent("
 const okPlan = { plan: "Plus", windows: codexWindows, trouble: null };
 const space = { id: "work", active: true, machine: null };
 
-async function openLimits({ answer, agents = AGENTS, spaces = [space], active = true, state = {} }) {
+async function openLimits({ answer, agents = AGENTS, spaces = [space], active = true, state = {}, reply = () => answer }) {
   const asked = [], ran = [], timers = [];
   const { Limits } = await load("kanso-limits/main.js", ["Limits"], {
     ...drawingHost(), theme: () => KIT_NIGHT, appHome: () => "/app", spaces: () => spaces,
     window: () => ({ platform: "linux", active }),
     shared: (key) => state[key] ?? null, setShared: (key, value) => { state[key] = value; },
     knownAgents: async () => agents, run: (...call) => ran.push(call),
-    exec: async (command, args, { on }) => { asked.push({ command, args, on }); return answer; },
+    exec: async (command, args, { on }) => { asked.push({ command, args, on }); return reply(command, on); },
   });
   const { cx, drain } = timedContext(timers);
   const view = new Limits();
@@ -122,9 +150,28 @@ test("Opened while the window is behind others, the panel reads its limits once 
   assert.equal(asked.length, 0);
 });
 
-test("A project on another computer shows that computer's limits", async () => {
-  const { asked } = await openLimits({ answer: success(JSON.stringify({ codex: okPlan })), agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
-  same(asked, [{ command: "node", args: [".config/herdr-app/mods/kanso-limits/read.mjs", "codex"], on: "desk" }]);
+test("A project on another computer shows that computer's limits, read from kansō's folder there", async () => {
+  const there = async (probes) => {
+    const reply = (command) => probes[command] ?? success(JSON.stringify({ codex: okPlan }));
+    const { asked, words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
+    assert.ok(words().includes("12% used"));
+    return asked.at(-1);
+  };
+  const none = failure("not found");
+  same(await there({ pwsh: none, powershell: none, uname: success("Linux\n"), sh: success("/home/jo") }), { command: "node", args: ["/home/jo/.config/herdr-app/mods/kanso-limits/read.mjs", "codex"], on: "desk" });
+});
+
+test("Going to another computer and back while its limits are being read does not read them twice", async () => {
+  const spaces = [space], state = { "kanso.limits": { "": { at: Date.now(), plans: [] } } };
+  const { view, cx, asked, drain, words } = await openLimits({ answer: success(JSON.stringify({ codex: okPlan })), agents: [AGENTS[0]], spaces, state });
+  assert.equal(asked.length, 0);
+  for (const machine of [null, "desk", null]) {
+    spaces[0] = { ...space, machine };
+    view.read(cx);
+  }
+  await drain();
+  assert.ok(words().includes("12% used"));
+  assert.equal(asked.filter(({ on }) => !on).length, 1);
 });
 
 test("An agent not signed in offers Sign in, which opens its own sign-in in the project", async () => {
