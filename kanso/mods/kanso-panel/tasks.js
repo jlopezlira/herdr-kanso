@@ -465,7 +465,7 @@ export class Tasks {
         this.earlierBlock(past, c, now, place, size),
         ...(unread && !listed ? [] : [this.emptyBlock(c, listed > 0)]),
       ]);
-    return scrollPage("kanso-tasks", c, true, (column) => column
+    return scrollPage.call(this, "kanso-tasks", c, true, (column) => column
       .child(pageHeader(div().text_size(PR.title).text_color(c.text).child("Tasks"), []))
       .child(body));
   }
