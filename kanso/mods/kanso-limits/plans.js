@@ -1,4 +1,4 @@
-import { parseOr, tryOr } from "./pure.js";
+import { parseOr, plural, tryOr } from "./pure.js";
 
 export const SIGNED_OUT = "signed out";
 export const FRESH_MS = 300_000;
@@ -7,7 +7,9 @@ const ID = "kanso-limits";
 const FULL = 100;
 const NEAR = 80;
 const CENTS = 100;
-const DAY_MIN = 1440;
+const MINUTE_MS = 60_000;
+const HOUR_MIN = 60;
+const DAY_MIN = 24 * HOUR_MIN;
 const WEEK_MIN = 7 * DAY_MIN;
 const NO_LIMITS = "It gave no limits.";
 
@@ -43,7 +45,7 @@ function claude(text) {
 const spanOf = (minutes) => {
   if (minutes === WEEK_MIN) return "Week";
   if (minutes % DAY_MIN === 0) return `${minutes / DAY_MIN} days`;
-  return minutes % 60 === 0 ? `${minutes / 60} hours` : `${minutes} minutes`;
+  return minutes % HOUR_MIN === 0 ? `${minutes / HOUR_MIN} hours` : `${minutes} minutes`;
 };
 
 const codexWindows = ({ limitId, limitName, primary, secondary }, i) => [primary, secondary].filter(Boolean).map((w) => {
@@ -154,6 +156,14 @@ export function mergePlans(there, here) {
 
 export const toneOf = (used) => (used >= FULL ? "blocked" : used >= NEAR ? "working" : null);
 export const usedWords = (used) => `${Math.floor(used)}% used`;
+
+export function resetsIn(until, now) {
+  if (until <= now) return "Reset due";
+  const minutes = Math.ceil((until - now) / MINUTE_MS);
+  const parts = [[Math.floor(minutes / DAY_MIN), "day"], [Math.floor(minutes % DAY_MIN / HOUR_MIN), "hour"], [minutes % HOUR_MIN, "minute"]];
+  const first = parts.findIndex(([n]) => n > 0);
+  return `Resets in ${parts.slice(first, first + 2).filter(([n]) => n > 0).map(([n, unit]) => plural(n, unit, `${unit}s`)).join(" ")}`;
+}
 
 export const signedOut = ({ trouble }) => trouble === SIGNED_OUT;
 

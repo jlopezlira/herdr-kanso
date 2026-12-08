@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { drawingHost, exec, failure, find, KIT_NIGHT, load, press, same, success, temporary, texts, timedContext } from "./helpers.mjs";
 
-const { SIGNED_OUT, FRESH_MS, isDue, keepWindows, mergePlans, planOf, questions, roomOf } = await load("kanso-limits/plans.js", ["SIGNED_OUT", "FRESH_MS", "isDue", "keepWindows", "mergePlans", "planOf", "questions", "roomOf"]);
+const { SIGNED_OUT, FRESH_MS, isDue, keepWindows, mergePlans, planOf, questions, resetsIn, roomOf } = await load("kanso-limits/plans.js", ["SIGNED_OUT", "FRESH_MS", "isDue", "keepWindows", "mergePlans", "planOf", "questions", "resetsIn", "roomOf"]);
 const asker = fileURLToPath(new URL("../kanso/mods/kanso-limits/ask.mjs", import.meta.url));
 const said = (key, message, errors = "") => planOf(key, { text: typeof message === "string" ? message : JSON.stringify(message), errors });
 
@@ -99,6 +99,13 @@ test("Limits are read again after five minutes, once one resets, and while an ag
   assert.equal(isDue(kept({ windows: [{ used: 5, until: 2000 }] }), 1999), false);
   assert.equal(isDue(kept({ windows: [{ used: 5, until: 2000 }] }), 2000), true);
   assert.equal(isDue(kept({ trouble: SIGNED_OUT }), 1001), true);
+});
+
+test("A limit says how long it takes to reset, in its two largest units", () => {
+  const minute = 60_000, hour = 60 * minute, day = 24 * hour;
+  const cases = [[2 * day + 4 * hour + 59 * minute, "2 days 4 hours"], [day + 30 * minute, "1 day"], [3 * hour + minute, "3 hours 1 minute"], [5 * hour - 1, "5 hours"], [35 * minute, "35 minutes"], [1, "1 minute"]];
+  for (const [left, words] of cases) assert.equal(resetsIn(1000 + left, 1000), `Resets in ${words}`);
+  assert.equal(resetsIn(1000, 1000), "Reset due");
 });
 
 test("A read that fails keeps the limits read before it, and signing out drops them", () => {
@@ -224,7 +231,7 @@ test("The panel lists each plan's limits with how much is used and when they res
   same(asked.map(({ command, args, on }) => [command, JSON.parse(args[1]).map(({ key }) => key), on]), [["node", ["codex", "claude"], null]]);
   const shown = words();
   for (const word of ["With room left", "1", "of 2 plans", "Claude Code", "Max", "30% used", "Not started", "Codex", "Plus", "5 hours", "12% used", "100% used"]) assert.ok(shown.includes(word), word);
-  assert.equal(shown.filter((word) => word.startsWith("Resets ")).length, 2);
+  assert.equal(shown.filter((word) => word.startsWith("Resets in ")).length, 2);
   assert.ok(shown.indexOf("Claude Code") < shown.indexOf("Codex"));
 });
 
