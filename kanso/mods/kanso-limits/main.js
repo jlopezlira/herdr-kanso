@@ -1,38 +1,46 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { appHome, exec, knownAgents, run, setShared, shared, spaces, theme, window } from "herdr";
+import { appHome, exec, knownAgents, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
 import { G, PR, T, tokens } from "./ui.js";
 import { heroHeading, heroStack, listBones, pageHeader, pageSections, refreshTool, scrollPage } from "./ui-page.js";
 import { row } from "./ui-row.js";
 import { section } from "./ui-section.js";
 import { emptyState, failureBlock, failureLine, metric } from "./kit.js";
-import { appHomeDir, paths } from "./platform-paths.js";
-import { serviceOn } from "./platform-host.js";
-import { systemApi } from "./platform-system.js";
+import { paths } from "./platform-paths.js";
 import { afterMount, bounded, clock, settled } from "./pure.js";
 import { resetWords } from "./limits-model.js";
-import { PLANS, isDue, keepWindows, roomOf, signedOut, toneOf, usedWords } from "./plans.js";
+import { isDue, keepWindows, knows, mergePlans, planOf, questions, roomOf, signInOf, signedOut, toneOf, usedWords } from "./plans.js";
 
 const KEPT = "kanso.limits";
-const SCRIPT = ["mods", "kanso-limits", "read.mjs"];
-const NO_READER = /Cannot find module/;
+const SCRIPT = ["mods", "kanso-limits", "ask.mjs"];
 const TICK_MS = 60_000;
-const EXEC_MS = 25_000;
-const READ_MS = 28_000;
+const EXEC_MS = 17_000;
+const READ_MS = 20_000;
 
-const scriptOn = async (on) => paths.join(on ? await serviceOn(async (platform, run) => appHomeDir(platform, await systemApi(platform, run).userHome()), on) : appHome(), ...SCRIPT);
 const spaceNow = () => spaces().find((space) => space.active);
 const computerNow = () => spaceNow()?.machine ?? "";
 const keptOn = (computer) => shared(KEPT)?.[computer] ?? null;
 
-async function readPlans(computer) {
-  const on = computer || null;
-  const agents = (await knownAgents({ on })).filter(({ key, installed }) => installed && Object.hasOwn(PLANS, key));
+async function readOn(on) {
+  const agents = (await knownAgents({ on })).filter(({ key, installed }) => installed && knows(key));
   if (!agents.length) return [];
-  const { code, stdout, stderr } = await exec("node", [await scriptOn(on), ...agents.map(({ key }) => key)], { on, timeout: EXEC_MS });
-  if (code !== 0) throw new Error(on && NO_READER.test(stderr) ? "Update kansō on that computer." : String(stderr).trim() || `node ended with code ${code}`);
+  const script = paths.join(appHome(), ...SCRIPT);
+  const program = on ? ["--input-type=module", "-e", await readTextFile(script)] : [script];
+  const { code, stdout, stderr } = await exec("node", [...program, questions(agents.map(({ key }) => key))], { on, timeout: EXEC_MS });
+  if (code !== 0) throw new Error(String(stderr).trim() || `node ended with code ${code}`);
   const answers = JSON.parse(stdout);
-  return agents.map(({ key, name }) => ({ key, name, ...answers[key] })).toSorted((a, b) => a.name.localeCompare(b.name));
+  return agents.filter(({ key }) => answers[key]).map(({ key, name }) => ({ key, name, ...planOf(key, answers[key]) }));
+}
+
+async function readPlans(computer, timer) {
+  const ask = async (on) => {
+    const got = await bounded(settled(() => readOn(on)), timer, READ_MS);
+    return got.late ? { ok: false, error: new Error("It did not answer.") } : got;
+  };
+  const [there, here] = await Promise.all([ask(computer || null), computer ? ask(null) : { ok: true, value: [] }]);
+  const plans = mergePlans(there.ok ? there.value : [], here.ok ? here.value : []);
+  if (!there.ok && !plans.length) throw there.error;
+  return plans;
 }
 
 export default class Limits extends View {
@@ -56,16 +64,16 @@ export default class Limits extends View {
     this.reading.add(computer);
     cx.notify();
     cx.spawn(async (cx) => {
-      const got = await bounded(settled(() => readPlans(computer)), cx.timer, READ_MS);
+      const got = await settled(() => readPlans(computer, cx.timer));
       this.reading.delete(computer);
-      this.failures = { ...this.failures, [computer]: got.ok ? null : got.late ? "It did not answer." : String(got.error?.message ?? got.error) };
+      this.failures = { ...this.failures, [computer]: got.ok ? null : String(got.error?.message ?? got.error) };
       if (got.ok) setShared(KEPT, { ...shared(KEPT), [computer]: { at: Date.now(), plans: keepWindows(got.value, keptOn(computer)?.plans) } });
       cx.notify();
     });
   }
 
   signIn(key) {
-    run("tab.new", { name: "Sign in", argv: PLANS[key].signIn, space: spaceNow()?.id });
+    run("tab.new", { name: "Sign in", argv: signInOf(key), space: spaceNow()?.id });
   }
 
   hero(c, plans) {
@@ -85,14 +93,14 @@ export default class Limits extends View {
     return v_flex().w_full().gap(G.hair)
       .child(section(c, plan.name, plan.plan))
       .children(plan.windows.map(({ name, used, until }, i) => row(`limits-${plan.key}-${i}`, c, {
-        name, meta: { text: usedWords(used), tone: toneOf(used) }, second: until ? `Resets ${resetWords(until, now)}` : "Not started",
+        name, meta: { text: usedWords(used), tone: toneOf(used) }, second: until ? `Resets ${resetWords(until, now)}` : used ? null : "Not started",
       })))
       .when(Boolean(plan.credits), (el) => el.child(row(`limits-${plan.key}-credits`, c, { name: "Credits", meta: plan.credits })))
       .when(Boolean(plan.trouble), (el) => el.child(this.trouble(c, plan)));
   }
 
   body(c, narrow, plans, failed) {
-    if (!plans.length) return emptyState({ icon: "lu-gauge", text: "No Claude Code or Codex to read limits from." })("limits-empty", c);
+    if (!plans.length) return emptyState({ icon: "lu-gauge", text: "No agent here tells its plan's limits." })("limits-empty", c);
     return pageSections(narrow)
       .when(!failed && roomOf(plans).of > 0, (el) => el.child(this.hero(c, plans)))
       .children(plans.map((plan) => this.plan(c, plan, Date.now())));
