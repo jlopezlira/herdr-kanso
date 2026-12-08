@@ -1,8 +1,9 @@
 // Check that every app icon is Lucide's own drawing, and that only the ensō marks are drawn by kansō.
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { repoText as read, svgShapes } from "./helpers.mjs";
+import { repoText as read, svgShapes, svgsOf } from "./helpers.mjs";
+import { tabBar } from "./menu-fixtures.mjs";
 
 const { icons } = JSON.parse(read("tests/fixtures/lucide-icons.json"));
 const MARKS = ["enso-idle", "enso", "working"];
@@ -19,4 +20,11 @@ test("Every app icon is the Lucide icon of its name, unchanged, and the ensō ma
     assert.deepEqual(Object.fromEntries(Object.keys(GRID).map((name) => [name, root[name]])), GRID, file);
     assert.deepEqual(svgShapes(markup), icons[file.split("/").at(-1).slice(0, -4)], file);
   }
+});
+
+test("Every icon the tab bar draws is one kansō ships", async () => {
+  const { view, cx } = await tabBar();
+  const drawn = svgsOf(view.render(cx)).filter((path) => path.startsWith("mods/"));
+  assert.ok(drawn.length);
+  assert.deepEqual(drawn.filter((path) => !existsSync(new URL(`../kanso/${path}`, import.meta.url))), []);
 });

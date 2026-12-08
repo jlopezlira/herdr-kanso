@@ -25,6 +25,10 @@ the branch's rules.
 
 ## [Unreleased]
 
+### Added
+
+- Snippets, a new panel by Leangseu Kim: keep the commands and agent prompts you use often. Run sends a command to the focused terminal or opens it in a new tab, and starts a prompt with the agent and the folder you chose. Copy, edit or delete them, with Undo.
+
 ### Fixed
 
 - Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered". Long lists of plans and steps show a page at a time, and an earlier plan's steps are read when you open it.

@@ -113,6 +113,9 @@ On Windows, merge `kanso/keys.windows.json` into your Herdr keys instead of
   battery, until you turn it off, its battery reaches 15% or it restarts.
   The first time, it asks for that computer's password once. On Windows it
   keeps the computer from idle sleep only.
+- **Snippets.** A panel that keeps the commands and agent prompts you use
+  often. Run sends a command to the focused terminal or opens it in a new tab,
+  and starts a prompt with the agent and the folder you chose. Made by Leangseu Kim.
 - **Take over.** Open with… opens the pane's folder, worktree included, in your
   editor. Cmd+Alt+S hands a pane's work to another agent, or to every agent in
   a project. Cmd+Alt+T opens Arrangements: save the tab, then open it in any
@@ -231,7 +234,7 @@ The idea of a simulator panel beside the agent came from herdr-sim by Robert Sor
 
 Grown out of the mods shipped with Herdr; [NOTICE](NOTICE) says who changed
 what. Contributors: Iván Campaña ([icampana](https://github.com/icampana)),
-Leangseu Kim ([leangseu](https://github.com/leangseu), pull request prompts),
+Leangseu Kim ([leangseu](https://github.com/leangseu), pull request prompts and Snippets),
 Johannes Hund ([h0ru5](https://github.com/h0ru5), markdown reviews),
 Jericho Siahaya ([jerichosiahaya](https://github.com/jerichosiahaya), Spend's source toggles) and
 Fabian ([SiliconKaiser](https://github.com/SiliconKaiser), the Markdown panel over SSH report).
