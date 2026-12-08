@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [4.4.0] - 2026-12-08
+
+### Added
+
+- Limits, a new panel: how much of your plans you have used and how long until each limit resets, the 5-hour one, the weekly ones and the credits you have left, for Claude Code, Codex, Grok, Copilot, Antigravity, Amp, Kiro and oh-my-pi. It asks each agent's own program, on the computer of the project you are in and on this one, so kansō reads no password or sign-in of yours and the other computer needs no update.
+
 ## [4.3.0] - 2026-12-08
 
 ### Added
