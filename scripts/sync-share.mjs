@@ -60,7 +60,7 @@ const COMMON = [
   ...["menu-actions.js", "context-menu.js"].map((file) => ({ source: `kanso/mods/kanso-menu/${file}`, copies: ["kanso-tabs", "kanso-strip", "kanso-spaces"].map((m) => `kanso/mods/${m}/${file}`) })),
   { source: "kanso/mods/kanso-strip/needs.js", copies: ["kanso/mods/kanso-spaces/needs.js", "kanso/mods/kanso-status/needs.js"] },
   ...["schedules.js", "projects.js"].map((file) => ({ source: `kanso/mods/kanso-spaces/${file}`, copies: [`kanso/mods/kanso-tabs/${file}`] })),
-  ...["limits-model.js", "clock-model.js", "clock.js", "limits.js"].map((file) => ({ source: `kanso/mods/kanso-strip/${file}`, copies: ["kanso-spaces", "kanso-tabs"].map((m) => `kanso/mods/${m}/${file}`) })),
+  ...["limits-model.js", "clock-model.js", "clock.js", "limits.js"].map((file) => ({ source: `kanso/mods/kanso-strip/${file}`, copies: [...(file === "limits-model.js" ? ["kanso-limits"] : []), "kanso-spaces", "kanso-tabs"].map((m) => `kanso/mods/${m}/${file}`) })),
   { source: "kanso/mods/kanso-menu/listkeys.js", copies: ["kanso/mods/open-with/listkeys.js", "kanso/mods/kanso-spaces/listkeys.js", "kanso/mods/kanso-arrange/listkeys.js", "kanso/mods/kanso-spend/listkeys.js"] },
   // Opening a tab from data: arrangements; Sleep reads a few of its words.
   { source: "kanso/mods/kanso-arrange/tabkit.js", copies: ["kanso/mods/kanso-sleep/tabkit.js", "kanso/mods/kanso-spaces/tabkit.js"] },
@@ -87,7 +87,7 @@ const COMMON = [
   // One key waiter: the sidebar's commands, and Preview's Save, each while that view is up.
   { source: "kanso/mods/kanso-spaces/sidebar.js", copies: ["kanso/mods/kanso-panel/sidebar.js"] },
   // No reassignment anywhere: retry, range, parseOr... in every mod.
-  { source: "kanso/mods/kanso-spaces/pure.js", copies: ["kanso-arrange", "kanso-chrome", "kanso-computers", "kanso-containers", "kanso-dojo", "kanso-guard", "kanso-help", "kanso-menu", "kanso-panel", "kanso-prompt", "kanso-prompt-editor", "kanso-send", "kanso-settings", "kanso-sim", "kanso-sleep", "kanso-spend", "kanso-status", "kanso-strip", "kanso-tabs", "kanso-toast", "open-with"].map((m) => `kanso/mods/${m}/pure.js`).concat(["markdown-panel/mods/markdown-panel/pure.js", "open-with/mods/open-with/pure.js"]) },
+  { source: "kanso/mods/kanso-spaces/pure.js", copies: ["kanso-arrange", "kanso-chrome", "kanso-computers", "kanso-containers", "kanso-dojo", "kanso-guard", "kanso-help", "kanso-limits", "kanso-menu", "kanso-panel", "kanso-prompt", "kanso-prompt-editor", "kanso-send", "kanso-settings", "kanso-sim", "kanso-sleep", "kanso-spend", "kanso-status", "kanso-strip", "kanso-tabs", "kanso-toast", "open-with"].map((m) => `kanso/mods/${m}/pure.js`).concat(["markdown-panel/mods/markdown-panel/pure.js", "open-with/mods/open-with/pure.js"]) },
   // Who this computer is, and rows exchanged with the others. Spend runs it; the sidebar turns it on per machine.
   { source: "kanso/mods/kanso-spend/sync.js", copies: ["kanso/mods/kanso-spaces/sync.js"] },
   { source: "kanso/mods/kanso-tabs/layout.js", copies: ["kanso/mods/kanso-strip/layout.js", "kanso/mods/kanso-spaces/layout.js", "kanso/mods/kanso-panel/layout.js", "kanso/mods/open-with/layout.js"] },
