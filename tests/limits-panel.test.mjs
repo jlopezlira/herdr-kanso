@@ -233,6 +233,11 @@ test("Opened while the window is behind others, the panel reads its limits once 
   assert.equal(asked.length, 0);
 });
 
+const wellRead = (shown) => {
+  assert.ok(shown.includes("12% used"));
+  assert.equal(shown.includes("Could not read your limits"), false);
+};
+
 test("A project on another computer shows that computer's limits, whatever version of kansō it has, and this one's for a plan it cannot tell", async () => {
   const grok = { id: "kanso-limits", result: { config: { creditUsagePercent: 64, currentPeriod: { type: "WEEKLY", end: RESET } }, subscription_tier: "SuperGrok" } };
   const grokOut = { id: "kanso-limits", error: { message: "Authentication required" } };
@@ -247,8 +252,7 @@ test("A project on another computer shows that computer's limits, whatever versi
 test("A project on a computer that does not answer shows this one's limits", async () => {
   const reply = (command, on) => (on ? failure("unreachable") : told({ codex: codexPlus }));
   const { words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
-  assert.ok(words().includes("12% used"));
-  assert.equal(words().includes("Could not read your limits"), false);
+  wellRead(words());
 });
 
 test("A computer that never answers does not hold back the other one's limits", async () => {
@@ -259,8 +263,7 @@ test("A computer that never answers does not hold back the other one's limits", 
   await new Promise(setImmediate);
   timers.splice(0).forEach(([, late]) => late(cx));
   await drain();
-  assert.ok(words().includes("12% used"));
-  assert.equal(words().includes("Could not read your limits"), false);
+  wellRead(words());
 });
 
 test("Not signed in on this computer alone offers no Sign in in another computer's project, where it would open", async () => {
@@ -279,7 +282,7 @@ test("Going to another computer and back while its limits are being read does no
     view.read(cx);
   }
   await drain();
-  assert.ok(words().includes("12% used"));
+  wellRead(words());
   assert.equal(asked.filter(({ on }) => !on).length, 2);
 });
 
