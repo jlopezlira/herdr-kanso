@@ -23,7 +23,7 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
-## [Unreleased]
+## [4.3.0] - 2026-12-08
 
 ### Added
 
