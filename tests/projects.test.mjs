@@ -437,8 +437,7 @@ test("The + menu keeps every installed agent, numbers the first nine, starts one
   failed.press("1");
   await flushed();
   assert.deepEqual(calls.at(-1), ["tab.new", { space: "sp-api", folder: "/work/api", argv: ["codex"] }], "1 still starts the agent last found");
-  failed.view.menuAt = 3;
-  failed.press("enter");
+  menu({ known, agentsFailed: "ssh: connect timed out", menuAt: 3 }).press("enter");
   assert.deepEqual(calls.at(-1), ["tab.new", { name: "Explain devbox", argv: onThisMac(["claude"]),
     task: "kansō could not list the agents installed on devbox. The error: ssh: connect timed out. Explain why, and how to fix it. Do not change anything.", space: "sp-home" }],
   "Enter on Explain asks this computer's agent, in a space on this computer, never devbox's");
