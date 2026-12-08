@@ -3,27 +3,22 @@ export const FOLLOW_MS = 300;
 export const SWITCH_MS = 15_000;
 export const DONE = "Done";
 export const PROJECTS = "SELECT id, name, folder, machine FROM projects WHERE removed IS NULL;";
-export const TODOS = "SELECT todos.*, projects.folder AS folder, projects.machine AS machine FROM todos JOIN projects ON projects.id=todos.project WHERE projects.removed IS NULL;";
-export const HELD_TODOS = "SELECT todos.*, projects.folder AS folder FROM todos JOIN projects ON projects.id=todos.project WHERE projects.removed IS NULL AND projects.machine='';";
+export const sameRows = (next, kept) => next.length === kept.length
+  && next.every((row, i) => row === kept[i] || Object.keys(row).every((key) => row[key] === kept[i][key]));
 
 export const stepState = (step) => (step.done_at != null ? "done" : step.started_at != null ? "doing" : "next");
 
-const second = (ms) => Math.floor(Number(ms) / 1000);
-
-function sessionOf(step, all) {
-  if (!step.gone || step.by_since != null) return step.by_since;
-  const starts = all.filter((s) => s.gone && s.by_since != null && s.on === step.on && s.by === step.by && second(s.by_since) <= second(step.created)).map((s) => Number(s.by_since));
-  return starts.length ? Math.max(...starts) : null;
-}
-
 export function plansOf(todos) {
-  const steps = todos.map((t, _i, all) => ({ ...t, by_since: sessionOf(t, all) })).toSorted((a, b) => a.created - b.created);
-  const keyOf = (step) => `${step.on ?? ""}:${step.by ?? ""}:${step.gone ? `gone:${step.by_since ?? ""}` : ""}`;
-  const plans = [...new Set(steps.map(keyOf))].map((key) => steps.filter((s) => keyOf(s) === key))
-    .map((mine) => ({ by: mine[0].by ?? null, on: mine[0].on ?? "", gone: Boolean(mine[0].gone), steps: mine }));
-  const last = (plan) => Math.max(...plan.steps.map((s) => s.done_at ?? s.started_at ?? s.created));
-  const doing = (plan) => plan.steps.some((s) => stepState(s) === "doing");
-  return plans.toSorted((a, b) => Number(doing(b)) - Number(doing(a)) || last(b) - last(a));
+  const steps = todos.toSorted((a, b) => a.created - b.created);
+  const planKey = (step) => `${step.on ?? ""}:${step.by ?? ""}:${step.gone ? "gone" : ""}`;
+  return [...Map.groupBy(steps, planKey).values()]
+    .map((mine) => ({
+      plan: { by: mine[0].by ?? null, on: mine[0].on ?? "", gone: Boolean(mine[0].gone), steps: mine },
+      last: Math.max(...mine.map((s) => s.done_at ?? s.started_at ?? s.created)),
+      doing: mine.some((s) => stepState(s) === "doing"),
+    }))
+    .toSorted((a, b) => Number(b.doing) - Number(a.doing) || b.last - a.last)
+    .map(({ plan }) => plan);
 }
 
 export const placeOf = (machine, folder) => `${machine ?? ""}:${String(folder ?? "").replace(/\/+$/, "")}`;

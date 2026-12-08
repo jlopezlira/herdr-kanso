@@ -28,13 +28,13 @@ export const TABS = [
   { id: "t3", index: 3, name: "tests", active: false, status: "done" },
 ];
 
-export async function tabBar({ tabs = TABS, machine = null, computers = [], panes = [], fails = null, keys = [], stored = {}, tree = null, buttons = false, exec = null } = {}) {
+export async function tabBar({ tabs = TABS, machine = null, computers = [], panes = [], fails = null, keys = [], readKeys = () => keys, stored = {}, tree = null, buttons = false, exec = null } = {}) {
   const store = { "kanso.sim.tools": { ios: null }, ...stored }, ran = [], toasts = [], opened = [];
   const space = { id: "s1", active: true, machine, tabs: clone(tabs) };
   const host = {
     ...popoverHost(), ...(exec ? { exec } : {}),
     InputState: { new: fieldWith },
-    theme: () => CHROME_NIGHT, spaces: () => [space], panes: () => panes, machines: () => computers, keys: () => keys, window: () => ({ platform: buttons ? "windows" : "macos", buttons }),
+    theme: () => CHROME_NIGHT, spaces: () => [space], panes: () => panes, machines: () => computers, keys: readKeys, window: () => ({ platform: buttons ? "windows" : "macos", buttons }),
     layout: () => tree, home: () => "/home/me", shared: (key) => store[key] ?? null, setShared: (key, value) => { store[key] = value; },
     run: (cmd, args) => { if (cmd === fails) throw new Error("refused"); ran.push([cmd, args]); }, notify: (note) => { toasts.push(note); }, openOverlay: (spec) => { opened.push(spec); },
   };

@@ -23,6 +23,17 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [4.3.0] - 2026-12-08
+
+### Added
+
+- Snippets, a new panel by Leangseu Kim: keep the commands and agent prompts you use often. Run sends a command to the focused terminal or opens it in a new tab, and starts a prompt with the agent and the folder you chose. Copy, edit or delete them, with Undo.
+
+### Fixed
+
+- Tasks opens in a project with many saved steps instead of failing with "This view could not be re-rendered". Long lists of plans and steps show a page at a time, and an earlier plan's steps are read when you open it.
+- The tab bar no longer fails to draw now and then on a busy computer: it reads your keyboard shortcuts once instead of once for each icon.
+
 ## [4.2.0] - 2026-11-26
 
 ### Added

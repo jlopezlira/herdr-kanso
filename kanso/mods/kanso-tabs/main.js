@@ -8,7 +8,7 @@ import { fileApi } from "./platform-files.js";
 // Modified by Iván Campaña (https://github.com/icampana): layout writers set the tree only when it is Kanso's, so a switch from another layout never saves that layout into kanso.json.
 import { View, div } from "gpui-kit";
 import { Popover } from "gpui-base";
-import { spaces, panes, run, openOverlay, props, theme, window, shared, setShared, layout, appHome, exec, watchFolder, nextCommand, home, machines, notify, checking, terminals } from "herdr";
+import { spaces, panes, run, openOverlay, props, theme, window, shared, setShared, layout, appHome, exec, watchFolder, nextCommand, home, machines, notify, checking, terminals, keys } from "herdr";
 import { walkLayout, commitLayout, sidebarBack, foldSidebar, dropStripDrag } from "./layout.js";
 import { Updater } from "./update.js";
 import { arriveOnLinux, herdrIsTerminal } from "./linux-arrival.js";
@@ -53,6 +53,7 @@ const PANELS = {
   ports: { mod: "kanso-panel", props: { panel: "ports" } },
   look: { mod: "kanso-panel", props: { panel: "look" } },
   timeline: { mod: "kanso-panel", props: { panel: "timeline" } },
+  snippets: { mod: "kanso-panel", props: { panel: "snippets" } },
   containers: { mod: "kanso-containers" },
   insights: { mod: "kanso-spend" },
   memory: { mod: "kanso-guard" },
@@ -85,6 +86,7 @@ const BUILTIN = [
   { id: "memory", label: "Memory", icon: "lu-memory-stick" },
   { id: "look", label: "Images", icon: "lu-image" },
   { id: "timeline", label: "Timeline", icon: "lu-history" },
+  { id: "snippets", label: "Snippets", icon: "lu-bookmark" },
   { id: "sim", label: "Simulator", icon: "lu-smartphone" },
   { id: "dojo", label: "hjkl dōjō", icon: "lu-gamepad-2" },
 ];
@@ -612,11 +614,12 @@ export default class Tabs extends View {
     const items = drawn.map((tab) => ({ ...this.tabLook(tab, ps), closable: openTabs.length > 1, drop: drops[tab.id] ?? false }));
     const more = plus(folded.length);
     const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+    const bindings = keys();
     const tips = {
-      "New tab": tooltip({ label: "New tab", chord: boundChord("kanso-spaces.start") }),
-      Arrange: tooltip({ label: "Arrange", chord: boundChord("kanso-strip.arrange") }),
-      "kansō help": tooltip({ label: "kansō help", chord: boundChord("mod.open:kanso-help") }),
-      ...Object.fromEntries(doors.map((p, i) => [p.label, tooltip({ label: p.label, chord: boundChord(`kanso-tabs.panel-${i + 1}`) })])),
+      "New tab": tooltip({ label: "New tab", chord: boundChord("kanso-spaces.start", bindings) }),
+      Arrange: tooltip({ label: "Arrange", chord: boundChord("kanso-strip.arrange", bindings) }),
+      "kansō help": tooltip({ label: "kansō help", chord: boundChord("mod.open:kanso-help", bindings) }),
+      ...Object.fromEntries(doors.map((p, i) => [p.label, tooltip({ label: p.label, chord: boundChord(`kanso-tabs.panel-${i + 1}`, bindings) })])),
     };
     const presses = {
       "circle-question-mark": () => run("mod.open", { name: "kanso-help" }),
