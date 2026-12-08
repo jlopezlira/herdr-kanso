@@ -226,6 +226,7 @@ function startIn(place, argv = null) {
     run("space.new", { ...at, ...named, machine: place.machine ?? "", ...agent });
   }
 }
+const notStarted = (name) => (e) => notify({ title: `${name} did not start`, body: String(e?.message ?? e), level: "error" });
 // In another folder of the project (a worktree): a closed project gets its space at its own folder first.
 function openAt(place, folder, argv = null, name = null) {
   if (place.space) run("space.select", { id: place.space });
@@ -741,7 +742,7 @@ export default class Spaces extends RetryingView {
 
   agentLines(place, { start, agents = null, pending = false, failure = null, repo, trees, item, room = Infinity }) {
     const name = place.tree?.branch ?? place.name ?? "this project";
-    const head = [{ heading: place.machine ? `${place.machine} \u00b7 ${name}` : name, mark: this.checking && this.known ? "working" : null },
+    const head = [{ heading: place.machine ? `${place.machine} \u00b7 ${name}` : name, mark: this.starting || (this.checking && this.known) ? "working" : null },
       item("Terminal", () => this.pickAgent(place, null), { icon: "terminal", hint: chordOf("tab.new") || null, keep: true }), { separator: true }];
     const rows = agents ? agents(item) : [];
     const failed = failure ? [failure()] : [];
@@ -771,11 +772,16 @@ export default class Spaces extends RetryingView {
     return providerLimits(withLimits(agents(), terminals()), Date.now());
   }
 
-  pickAgent(place, a) {
-    if (this.starting) return;
+  claimStart() {
+    const free = !this.starting;
     this.starting = true;
+    return free;
+  }
+
+  pickAgent(place, a) {
+    if (!this.claimStart()) return;
     const project = registry().find((p) => p.id === place.project) ?? null;
-    viewerFor(place.machine).then(async (viewed) => {
+    const launch = viewerFor(place.machine).then(async (viewed) => {
       const argv = viewed(a?.run ?? null);
       if (place.tree) { openAt(place, place.tree.folder, argv, place.tree.branch); return; }
       const own = place.folder && a ? await ownTree(place, a).catch(() => null) : null;
@@ -788,8 +794,9 @@ export default class Spaces extends RetryingView {
       }
       if (own?.error) notify({ title: `${a.name} shares the folder with ${who}`, body: `Its own worktree could not be made: ${own.error}`, level: "warning", timeout: 8000 });
       startIn(place, argv);
-    });
-    this.thenClose(project && a ? this.db().setProjectAgent(project.id, a.key) : null);
+    }).catch(notStarted(a?.name ?? "The terminal"));
+    const kept = project && a ? this.db().setProjectAgent(project.id, a.key) : null;
+    this.thenClose(Promise.allSettled([launch, kept]));
   }
 
   // The toolbar's +, one menu in every view: the open project's agents and Terminal, then a new project, then Arrange. With no project open it asks which.
@@ -2009,7 +2016,7 @@ export default class Spaces extends RetryingView {
   // One activation for the keyboard and the mouse: the act, then the popup closes unless `keep`.
   menuLine(text, act, { keep = false, ...look } = {}) {
     const at = this.menuActs.length;
-    const go = (cx) => { act(cx); if (!keep) closeOverlay(props().overlay); };
+    const go = (cx) => { if (this.starting) return; act(cx); if (!keep) closeOverlay(props().overlay); };
     this.menuActs = [...this.menuActs, go];
     return { ...look, label: text, selected: at === this.menuAt, onClick: (cx) => { go(cx); this.redraw(cx); } };
   }
@@ -2249,7 +2256,7 @@ export default class Spaces extends RetryingView {
   agentsFailure(place) {
     const agent = this.explainer();
     const at = this.menuActs.length;
-    this.menuActs = [...this.menuActs, (cx) => { this.askAgents(place, cx); this.redraw(cx); }, ...(agent ? [() => { this.explainAgents(place, agent); closeOverlay(props().overlay); }] : [])];
+    this.menuActs = [...this.menuActs, (cx) => { this.askAgents(place, cx); this.redraw(cx); }, ...(agent ? [() => { if (this.starting) return; this.explainAgents(place, agent); closeOverlay(props().overlay); }] : [])];
     const lit = this.menuAt === at ? "fix" : this.menuAt === at + 1 ? "agent" : null;
     return { failure: { text: `Can't list agents on ${place.machine || "this computer"}`, source: this.agentsFailed, fix: "Refresh", onClick: this.menuActs[at],
       agent: agent?.name ?? "", onExplain: agent ? this.menuActs[at + 1] : null, lit } };
@@ -2282,9 +2289,7 @@ export default class Spaces extends RetryingView {
     this.resumeFind.on("change", (_e, cx) => this.redraw(cx));
     this.resumeFind.on("submit", () => {
       const first = (this.recent ?? []).find(findsIn(this.resumeFind.value()));
-      if (!first) return;
-      this.resumeOne(place, first);
-      closeOverlay(props().overlay);
+      if (first) this.pickResume(place, first);
     });
     this.resumeFind.focus();
     this.askAgents(place, cx);
@@ -2354,7 +2359,7 @@ export default class Spaces extends RetryingView {
     const starting = startingNow(shared(STARTING));
     const now = Date.now();
     const state = (c) => (held.get(keyOf(c))?.asleep ? "Asleep" : held.has(keyOf(c)) ? "Open" : starting[keyOf(c)] ? "Starting" : null);
-    const rows = listed.map((c) => item(c.title, () => this.resumeOne(place, c), { icon: icon(c.program), hint: state(c) ?? resumeHint(c, { scoped, now }) }));
+    const rows = listed.map((c) => item(c.title, () => this.pickResume(place, c), { icon: icon(c.program), keep: true, hint: state(c) ?? resumeHint(c, { scoped, now }) }));
     const fresh = () => (scoped ? this.newAgentMenu(place) : this.newConversationMenu());
     const middle = failed ? [{ failure: { text: `Can't list conversations on ${place.machine || "this computer"}`, source: failed, fix: "Refresh", onClick: (cx) => { this.loadRecent(place, cx); this.redraw(cx); } } }]
       : !recent ? [{ loading: true }, { loading: true }, { loading: true }]
@@ -2371,6 +2376,11 @@ export default class Spaces extends RetryingView {
     return this.popup(t, lines.title, lines.items);
   }
 
+  pickResume(place, c) {
+    if (!this.claimStart()) return;
+    this.resumeOne(place, c).catch(notStarted(c.title)).finally(() => closeOverlay(props().overlay));
+  }
+
   async resumeOne(place, c) {
     await this.heldReady;
     const held = heldBy(this.recent ?? [c], this.held ?? []).get(keyOf(c));
@@ -2385,7 +2395,7 @@ export default class Spaces extends RetryingView {
     if (!argv) { setShared(STARTING, Object.fromEntries(Object.entries(startingNow(shared(STARTING))).filter(([k]) => k !== keyOf(c)))); return; }
     const open = openSpaceAt(spaces(), c.cwd, machine);
     const target = place.folder ? place : open ? placeOfSpace(open) : placeOfKey(`${machine ?? ""}:${c.cwd}`);
-    viewerFor(machine).then((viewed) => startIn(target, viewed(argv)));
+    startIn(target, (await viewerFor(machine))(argv));
   }
 
   treesLines(place, trees, item) {
