@@ -153,6 +153,7 @@ test("Copilot shows the month's requests, or that they are unlimited", () => {
   const says = (premium) => said("copilot", { copilot_plan: "individual", quota_reset_date_utc: RESET, quota_snapshots: { premium_interactions: premium, chat: { unlimited: true } } });
   same(says({ entitlement: 300, percent_remaining: 75, unlimited: false }), { plan: "Individual", windows: [one("Month", 25)], credits: null, trouble: null });
   same(says({ entitlement: 0, percent_remaining: 100, unlimited: true }).credits, "Unlimited");
+  same(said("copilot", "", "gh: Resource not accessible by integration (HTTP 403)"), noWindows("It gave no limits."));
   same(said("copilot", "", "To get started with GitHub CLI, please run:  gh auth login"), noWindows(SIGNED_OUT));
 });
 
@@ -195,8 +196,8 @@ const told = (answers) => success(JSON.stringify(Object.fromEntries(Object.entri
 const codexOut = codexSays({ error: { message: "codex account authentication required to read rate limits" } });
 const space = { id: "work", active: true, machine: null };
 
-async function openLimits({ answer, agents = AGENTS, spaces = [space], active = true, state = {}, reply = () => answer }) {
-  const asked = [], ran = [], timers = [];
+async function openLimits({ answer, agents = AGENTS, spaces = [space], active = true, state = {}, reply = () => answer, timers = [] }) {
+  const asked = [], ran = [];
   const { Limits } = await load("kanso-limits/main.js", ["Limits"], {
     ...drawingHost(), theme: () => KIT_NIGHT, appHome: () => "/app", spaces: () => spaces,
     window: () => ({ platform: "linux", active }),
@@ -246,6 +247,18 @@ test("A project on another computer shows that computer's limits, whatever versi
 test("A project on a computer that does not answer shows this one's limits", async () => {
   const reply = (command, on) => (on ? failure("unreachable") : told({ codex: codexPlus }));
   const { words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }] });
+  assert.ok(words().includes("12% used"));
+  assert.equal(words().includes("Could not read your limits"), false);
+});
+
+test("A computer that never answers does not hold back the other one's limits", async () => {
+  const timers = [], state = { "kanso.limits": { desk: { at: Date.now(), plans: [] } } };
+  const reply = (command, on) => (on ? new Promise(() => {}) : told({ codex: codexPlus }));
+  const { view, cx, drain, words } = await openLimits({ reply, agents: [AGENTS[0]], spaces: [{ ...space, machine: "desk" }], state, timers });
+  view.read(cx);
+  await new Promise(setImmediate);
+  timers.splice(0).forEach(([, late]) => late(cx));
+  await drain();
   assert.ok(words().includes("12% used"));
   assert.equal(words().includes("Could not read your limits"), false);
 });

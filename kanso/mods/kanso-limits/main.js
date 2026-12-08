@@ -32,9 +32,12 @@ async function readOn(on) {
   return agents.filter(({ key }) => answers[key]).map(({ key, name }) => ({ key, name, ...planOf(key, answers[key]) }));
 }
 
-async function readPlans(computer) {
-  if (!computer) return mergePlans(await readOn(null), []);
-  const [there, here] = await Promise.all([computer, null].map((on) => settled(() => readOn(on))));
+async function readPlans(computer, timer) {
+  const ask = async (on) => {
+    const got = await bounded(settled(() => readOn(on)), timer, READ_MS);
+    return got.late ? { ok: false, error: new Error("It did not answer.") } : got;
+  };
+  const [there, here] = await Promise.all([ask(computer || null), computer ? ask(null) : { ok: true, value: [] }]);
   const plans = mergePlans(there.ok ? there.value : [], here.ok ? here.value : []);
   if (!there.ok && !plans.length) throw there.error;
   return plans;
@@ -61,9 +64,9 @@ export default class Limits extends View {
     this.reading.add(computer);
     cx.notify();
     cx.spawn(async (cx) => {
-      const got = await bounded(settled(() => readPlans(computer)), cx.timer, READ_MS);
+      const got = await settled(() => readPlans(computer, cx.timer));
       this.reading.delete(computer);
-      this.failures = { ...this.failures, [computer]: got.ok ? null : got.late ? "It did not answer." : String(got.error?.message ?? got.error) };
+      this.failures = { ...this.failures, [computer]: got.ok ? null : String(got.error?.message ?? got.error) };
       if (got.ok) setShared(KEPT, { ...shared(KEPT), [computer]: { at: Date.now(), plans: keepWindows(got.value, keptOn(computer)?.plans) } });
       cx.notify();
     });

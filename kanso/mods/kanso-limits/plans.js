@@ -75,7 +75,7 @@ const grok = (text) => resultOf(text, (result) => {
 });
 
 function copilot(text, errors) {
-  if (/gh auth login|HTTP 40[134]/.test(errors)) return failed(SIGNED_OUT);
+  if (/gh auth login|HTTP 401/.test(errors)) return failed(SIGNED_OUT);
   const { copilot_plan: plan, quota_snapshots: quotas, quota_reset_date_utc: resets } = parseOr(text);
   const { premium_interactions: premium, chat } = quotas;
   const counted = [["Month", premium, false], ["Chat month", chat, true]].filter(([, quota]) => quota && !quota.unlimited && quota.entitlement > 0);
