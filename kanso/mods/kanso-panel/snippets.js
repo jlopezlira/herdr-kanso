@@ -224,8 +224,8 @@ export class Snippets {
   render() {
     const c = tokens(theme());
     const failed = this.failure ? [stateBlock("snippets-failed", c, this.failure)] : [];
-    if (this.draft) return scrollPage("kanso-snippets", c, true, (column) => column.child(this.editor(c)).children(failed));
-    return scrollPage("kanso-snippets", c, true, (column) => column
+    if (this.draft) return scrollPage.call(this, "kanso-snippets", c, true, (column) => column.child(this.editor(c)).children(failed));
+    return scrollPage.call(this, "kanso-snippets", c, true, (column) => column
       .child(pageHeader(div().text_size(PR.title).text_color(c.text).child("Snippets"), [iconButton("snippet-new", "plus", "New snippet", (cx) => this.edit(null, cx), c, { disabled: !this.list })]))
       .children(failed)
       .children(this.removed.map((s) => undoLine(`snippet-removed-${s.id}`, `Deleted ${s.name}`, (cx) => this.restore(s, cx), c)))

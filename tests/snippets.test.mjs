@@ -61,6 +61,10 @@ const drawSnippets = async (db, host = {}, context = {}) => {
   };
   return {
     words: () => texts(page()),
+    resize(width) {
+      one(page(), "on_size_change")({ width }, cx);
+      return view.width;
+    },
     disabled: (id) => one(control(id), "disabled"),
     click: (id) => one(control(id), "on_click")(null, cx),
     hover: (id) => one(control(id), "on_hover")(true, cx),
@@ -160,6 +164,13 @@ test("I cannot add a snippet until mine have been read.", async (t) => {
   read.mock.restore();
   const opened = await drawSnippets(db);
   assert.equal(opened.disabled("snippet-new"), false);
+});
+
+test("I can resize the panel with the list or the editor open.", async (t) => {
+  const { panel } = await emptyPanel(t);
+  assert.equal(panel.resize(300), 300);
+  panel.click("snippet-new");
+  assert.equal(panel.resize(400), 400);
 });
 
 test("A snippet I could not delete comes back and says so.", async (t) => {
