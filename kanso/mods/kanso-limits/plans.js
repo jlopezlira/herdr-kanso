@@ -130,8 +130,8 @@ function omp(text) {
 const initialize = { jsonrpc: "2.0", id: "start", method: "initialize" };
 const PLAN = {
   claude: { argv: ["claude", "-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"], says: [{ type: "control_request", request_id: ID, request: { subtype: "get_usage" } }], reply: claude, signIn: ["claude", "auth", "login"] },
-  codex: { argv: ["codex", "app-server"], says: [{ ...initialize, params: { clientInfo: { name: ID, version: "1" } } }, { jsonrpc: "2.0", method: "initialized" }, { jsonrpc: "2.0", id: ID, method: "account/rateLimits/read", params: {} }], reply: codex, signIn: ["codex", "login"] },
-  grok: { argv: ["grok", "agent", "stdio"], says: [{ ...initialize, params: { protocolVersion: 1, clientCapabilities: {} } }, { jsonrpc: "2.0", id: ID, method: "_x.ai/billing", params: {} }], reply: grok, signIn: ["grok", "login"] },
+  codex: { argv: ["codex", "app-server"], starts: [{ ...initialize, params: { clientInfo: { name: ID, version: "1" } } }], says: [{ jsonrpc: "2.0", method: "initialized" }, { jsonrpc: "2.0", id: ID, method: "account/rateLimits/read", params: {} }], reply: codex, signIn: ["codex", "login"] },
+  grok: { argv: ["grok", "agent", "stdio"], starts: [{ ...initialize, params: { protocolVersion: 1, clientCapabilities: {} } }], says: [{ jsonrpc: "2.0", id: ID, method: "_x.ai/billing", params: {} }], reply: grok, signIn: ["grok", "login"] },
   copilot: { argv: ["gh", "api", "copilot_internal/user"], reply: copilot, signIn: ["gh", "auth", "login"] },
   antigravity: { argv: ["agy", "-p", "/usage", "--output-format", "json"], browses: true, reply: antigravity, signIn: ["agy"] },
   amp: { argv: ["amp", "usage"], browses: true, reply: amp, signIn: ["amp", "login"] },
@@ -142,8 +142,8 @@ const PLAN = {
 export const knows = (key) => Object.hasOwn(PLAN, key);
 export const signInOf = (key) => PLAN[key].signIn;
 export const questions = (keys) => JSON.stringify(keys.map((key) => {
-  const { argv, says, browses } = PLAN[key];
-  return { key, argv, says, browses };
+  const { argv, starts, says, browses } = PLAN[key];
+  return { key, argv, starts, says, browses };
 }));
 export const planOf = (key, { text, errors, trouble }) => (trouble ? failed(trouble) : tryOr(() => PLAN[key].reply(text, errors), failed(NO_LIMITS)));
 
