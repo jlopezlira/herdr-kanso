@@ -105,7 +105,7 @@ test("A limit says how long it takes to reset, in its two largest units", () => 
   const minute = 60_000, hour = 60 * minute, day = 24 * hour;
   const cases = [[2 * day + 4 * hour + 59 * minute, "2 days 4 hours"], [day + 30 * minute, "1 day"], [3 * hour + minute, "3 hours 1 minute"], [5 * hour - 1, "5 hours"], [35 * minute, "35 minutes"], [1, "1 minute"]];
   for (const [left, words] of cases) assert.equal(resetsIn(1000 + left, 1000), `Resets in ${words}`);
-  assert.equal(resetsIn(1000, 1000), "Already reset");
+  assert.equal(resetsIn(1000, 1000), "Reset due");
 });
 
 test("A read that fails keeps the limits read before it, and signing out drops them", () => {

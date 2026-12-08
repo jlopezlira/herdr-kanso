@@ -158,7 +158,7 @@ export const toneOf = (used) => (used >= FULL ? "blocked" : used >= NEAR ? "work
 export const usedWords = (used) => `${Math.floor(used)}% used`;
 
 export function resetsIn(until, now) {
-  if (until <= now) return "Already reset";
+  if (until <= now) return "Reset due";
   const minutes = Math.ceil((until - now) / MINUTE_MS);
   const parts = [[Math.floor(minutes / DAY_MIN), "day"], [Math.floor(minutes % DAY_MIN / HOUR_MIN), "hour"], [minutes % HOUR_MIN, "minute"]];
   const first = parts.findIndex(([n]) => n > 0);
