@@ -4,7 +4,7 @@ import { spaces, panes, terminals, focused, run, hc, theme, props, closeOverlay 
 import { menuList, menuHeading } from "./ui-menu.js";
 import { TextField, field } from "./ui-field.js";
 import { G, tokens } from "./ui.js";
-import { shownName } from "./marks.js";
+import { shownName, helperName, subStatus } from "./marks.js";
 import { listedMachines } from "./machines.js";
 import { plural } from "./pure.js";
 import { GOTO_ROWS, gotoRows, pickable, startAt, stepped } from "./goto-model.js";
@@ -38,7 +38,7 @@ export default class GoTo extends View {
   }
 
   rows() {
-    return gotoRows({ spaces: spaces(), panes: panes(), terminals: terminals(), nameOf, current: focused()?.terminal ?? null, query: this.query, earlier: this.earlier, machines: this.machines });
+    return gotoRows({ spaces: spaces(), panes: panes(), terminals: terminals(), nameOf, helperName, helperStatus: subStatus, current: focused()?.terminal ?? null, query: this.query, earlier: this.earlier, machines: this.machines });
   }
 
   pick(rows, at) {
@@ -62,6 +62,7 @@ export default class GoTo extends View {
     }
     this.close();
     if (row.kind === "pane") run("pane.focus", { pane: row.pane });
+    else if (row.kind === "helper") run("terminal.peek", { terminal: row.address });
     else if (row.kind === "tab") run("tab.select", { id: row.tab.id });
     else if (row.kind === "new") run("tab.new");
     else if (row.kind === "space") run("space.new", { machine: row.machine ?? "" });

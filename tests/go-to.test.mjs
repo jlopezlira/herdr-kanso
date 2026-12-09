@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KIT_NIGHT, arg, drawingHost, inlineCx, load, nodes, repoText, same } from "./helpers.mjs";
+import { KIT_NIGHT, arg, drawingHost, inlineCx, load, nodes, repoText, same, texts } from "./helpers.mjs";
 
 const program = (name, agent = true) => ({ key: name, name, icon: null, tint: false, agent, shell: !agent });
 const pane = (id, terminal, tab, extra = {}) => ({ pane: id, terminal, tab, title: "", name: null, program: program("Claude Code"), status: "idle", focused: false, ...extra });
@@ -17,7 +17,8 @@ const PLACE = {
     pane("desk/p4", "desk/a4", "desk/t2"),
     pane("desk/p5", "desk/a5", "desk/t3"),
   ],
-  shown: { a1: "api", a2: "web", a3: "server", "desk/a4": "landing", "desk/a5": "docs" },
+  helpers: [{ address: "h1", parent: "a1", name: "reviewer", state: "live", status: "error", program: program("Claude Code") }],
+  shown: { a1: "api", a2: "web", a3: "server", "desk/a4": "landing", "desk/a5": "docs", h1: "Claude Code" },
 };
 
 const field = () => {
@@ -34,7 +35,7 @@ const goTo = async () => {
     InputState: { new: () => { const made = field(); fields.push(made); return made; } },
     spaces: () => PLACE.spaces,
     panes: () => PLACE.panes,
-    terminals: () => PLACE.panes.map((p) => ({ address: p.terminal, state: "live", labels: { "kanso.shown": PLACE.shown[p.terminal] } })),
+    terminals: () => [...PLACE.panes.map((p) => ({ address: p.terminal, state: "live" })), ...PLACE.helpers].map((k) => ({ ...k, labels: { "kanso.shown": PLACE.shown[k.address] } })),
     hc: async () => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: "desk", state: "connected" }] }) }),
     theme: () => KIT_NIGHT,
     props: () => ({ overlay: "go-to" }),
@@ -72,6 +73,16 @@ test("Projects, tabs and agents on another computer are found by name and opened
   typed("docs");
   enter();
   same(ran, [["pane.focus", { pane: "desk/p5" }]]);
+});
+
+test("A helper is its own row under the agent that started it, by its sidebar name, and Enter opens it as the sidebar does", async () => {
+  const { view, typed, names, enter, ran } = await goTo();
+  const listed = names();
+  assert.equal(listed.indexOf("reviewer"), listed.indexOf("api") + 1, listed.join(", "));
+  assert.ok(!texts(view.render()).some((text) => text.startsWith("+")), "the helper is also counted as a hint");
+  typed("reviewer");
+  enter();
+  same(ran, [["terminal.peek", { terminal: "h1" }]]);
 });
 
 test("Go to opens on the key Herdr's own Go to uses on macOS, Windows and Linux", () => {

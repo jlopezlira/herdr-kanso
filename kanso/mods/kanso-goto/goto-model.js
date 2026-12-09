@@ -2,34 +2,36 @@ export const GOTO_ROWS = 12;
 
 const said = (...parts) => parts.filter(Boolean).join(" ").toLowerCase();
 
-const teamOf = (address, live, shown) => {
+const helpersOf = (address, live, shown) => {
   const below = (parent) => live.filter((k) => k.parent === parent && !shown.has(k.address)).flatMap((k) => [k, ...below(k.address)]);
-  return address ? below(address).length : 0;
+  return address ? below(address) : [];
 };
 
-const tabRows = (space, tab, { panes, live, shown, nameOf, current }) => {
+const tabRows = (space, tab, { panes, live, shown, nameOf, helperName, helperStatus, current }) => {
   const own = panes.filter((p) => p.tab === tab.id && p.terminal);
   const several = space.tabs.length > 1;
   if (!own.length) return [{ kind: "tab", space, tab, name: tab.name, status: tab.status, here: space.active && tab.active, words: said(space.name, tab.name) }];
-  return own.map((pane) => {
-    const name = nameOf(pane);
-    const team = teamOf(pane.terminal, live, shown);
+  const place = several ? tab.name : null;
+  const row = (kind, name, { address, pane = null, program, status, focused }) => {
     return {
-      kind: "pane", space, tab, pane: pane.pane, address: pane.terminal, name, program: pane.program ?? null, status: pane.status ?? null, team,
-      place: [team ? `+${team}` : null, several ? tab.name : null].filter(Boolean).join(" \u{b7} ") || null,
-      here: space.active && tab.active && (pane.focused || pane.terminal === current),
-      words: said(space.name, tab.name, name, pane.program?.name),
+      kind, space, tab, pane, address, name, program: program ?? null, status: status ?? null, place,
+      here: space.active && tab.active && (Boolean(focused) || address === current),
+      words: said(space.name, tab.name, name, program?.name),
     };
-  });
+  };
+  return own.flatMap((pane) => [
+    row("pane", nameOf(pane), { address: pane.terminal, pane: pane.pane, program: pane.program, status: pane.status, focused: pane.focused }),
+    ...helpersOf(pane.terminal, live, shown).map((k) => row("helper", helperName(k), { address: k.address, program: k.program, status: helperStatus(k.status) })),
+  ]);
 };
 
-export function gotoRows({ spaces, panes, terminals, nameOf, current = null, query = "", earlier = false, machines = [] }) {
+export function gotoRows({ spaces, panes, terminals, nameOf, helperName, helperStatus, current = null, query = "", earlier = false, machines = [] }) {
   const find = query.trim().toLowerCase();
   const live = terminals.filter((k) => k.state === "live");
   const shown = new Set(panes.map((p) => p.terminal).filter(Boolean));
   const groups = spaces.map((space) => ({
     space,
-    rows: space.tabs.flatMap((tab) => tabRows(space, tab, { panes, live, shown, nameOf, current })).filter((row) => !find || row.words.includes(find)),
+    rows: space.tabs.flatMap((tab) => tabRows(space, tab, { panes, live, shown, nameOf, helperName, helperStatus, current })).filter((row) => !find || row.words.includes(find)),
   })).filter((group) => group.rows.length);
   const busy = groups.filter((group) => group.space.status).toSorted((a, b) => (b.space.status === "blocked") - (a.space.status === "blocked"));
   const quiet = groups.filter((group) => !group.space.status);
@@ -46,7 +48,7 @@ export function gotoRows({ spaces, panes, terminals, nameOf, current = null, que
 
 export const pickable = (rows) => rows.filter((row) => row.kind !== "head");
 
-const PLACES = new Set(["pane", "tab"]);
+const PLACES = new Set(["pane", "helper", "tab"]);
 
 export function startAt(rows, query = "") {
   const list = pickable(rows);

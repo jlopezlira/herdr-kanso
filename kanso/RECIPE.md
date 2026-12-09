@@ -579,10 +579,11 @@ Left to right, then top to bottom. Sizes are px at zoom 1.
     to the program, send back, "Open with…" (when the pane has a folder),
     "Send to an agent…", close.
   - `kanso-goto`: Go to (Herdr's Go to key, a popup at the top): each agent
-    and terminal by its sidebar name under its project, busy projects first,
-    quiet ones under Earlier, then New tab and New project here and on each
-    connected computer. Typing finds a project, tab or name; Enter focuses
-    the pane; Ctrl+D closes the row's tab.
+    and terminal by its sidebar name under its project, each helper right
+    under the agent that started it, busy projects first, quiet ones under
+    Earlier, then New tab and New project here and on each connected
+    computer. Typing finds a project, tab or name; Enter focuses the pane or
+    opens a helper as the sidebar does; Ctrl+D closes the row's tab.
   - `kanso-toast`: notifications (root `toast`): one already up isn't shown
     again; the newest 3 stay (shared `kanso.toasts`).
   - `kanso-send`: a dialog (520 wide), `{pane}`: every other agent pane

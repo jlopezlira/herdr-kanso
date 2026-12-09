@@ -3,7 +3,7 @@ import { paths } from "./platform-paths.js";
 // fold state lives in main.js.
 import { div } from "gpui-kit";
 import { run, openOverlay } from "herdr";
-import { NAME_LABEL } from "./marks.js";
+import { NAME_LABEL, helperTitle, subStatus } from "./marks.js";
 import { tellsSomething } from "./pure.js";
 import { parseProcesses, etimeMs } from "./procs.js";
 import { oneLine } from "./since-left-model.js";
@@ -13,7 +13,7 @@ import { sessionRow } from "./session-row.js";
 import { SNOOZE_LABEL } from "./limits-model.js";
 export { SNOOZE_LABEL };
 
-export { NAME_LABEL };
+export { NAME_LABEL, subStatus };
 
 
 // Native GPUI motion, no per-frame script; fold and pill share the pace so they move together.
@@ -187,13 +187,10 @@ export function unwrap(command) {
   return inner.replace(/\s+/g, " ").trim();
 }
 
-// Never done: a sub-agent reports to its parent, and the parent's done is the news.
-export const subStatus = (s) => (s === "error" ? "blocked" : s === "done" ? "idle" : ["working", "blocked", "idle"].includes(s) ? s : null);
-
 export function nest(rows, all = []) {
   const listed = new Set(rows.map((a) => a.address));
   const sub = (k) => ({ address: k.address, pane: null, tab: null, sub: true, status: subStatus(k.status),
-    program: k.program, title: k.name || k.template || k.program?.name || k.address, name: k.labels?.[NAME_LABEL] || undefined, seq: 0 });
+    program: k.program, title: helperTitle(k), name: k.labels?.[NAME_LABEL] || undefined, seq: 0 });
   const pairs = [
     ...rows.filter((a) => a.parent).map((a) => [a.parent, a]),
     ...all.filter((k) => k.parent && k.state === "live" && !listed.has(k.address)).map((k) => [k.parent, sub(k)]),
