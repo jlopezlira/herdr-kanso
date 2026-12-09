@@ -352,6 +352,7 @@ export function sessionProps(a, base, row, more = {}) {
     selected: Boolean(row?.kbd),
     dimmed: Boolean(more.quiet || a.dozing),
     ...(row?.failure ? { failure: row.failure } : {}),
+    ...(more.recap ? { recap: more.recap } : {}),
     ...(two && more.shared ? { warning: more.shared } : {}),
     ...(!two && more.shared ? { place: more.shared.text, placeTip: more.shared.tip } : {}),
   };

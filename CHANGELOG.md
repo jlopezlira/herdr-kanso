@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Added
+
+- Rest the pointer on a session in the sidebar to read where it stands, when its agent leaves a recap. Where each session stands in kansō settings turns it off.
+
 ## [4.4.1] - 2026-12-08
 
 ### Fixed
