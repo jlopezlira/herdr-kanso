@@ -64,12 +64,10 @@ test("An agent in a subfolder can add detailed steps, start and finish them, and
   const detail = "Use the PR's changelog";
   const id = await run("add", `  ${text}  `, "  Use the PR's\n\tchangelog  ");
   assert.ok(id, "Add returns a step ID");
-  const [project, ...others] = await db.projects();
-  assert.equal(others.length, 0);
-  same({ name: project.name, folder: project.folder }, { name: basename(folder), folder });
+  same(await db.projects(), [], "a step adds no project");
 
-  const saved = async () => (await db.read("SELECT id, project, text, by, detail, started_at, done_at FROM todos;"))[0];
-  const step = { id, project: project.id, text, by: terminalId, detail, started_at: null, done_at: null };
+  const saved = async () => (await db.read("SELECT id, project, folder, text, by, detail, started_at, done_at FROM todos;"))[0];
+  const step = { id, project: "", folder, text, by: terminalId, detail, started_at: null, done_at: null };
   same(await saved(), step);
   expectCommand(await at(folder)("list"), listLine(id, "next", text));
 
@@ -103,6 +101,31 @@ test("An agent in a subfolder can add detailed steps, start and finish them, and
     listLine(doingId, "doing", doing),
     listLine(nextId, "next", next),
   ].sort());
+});
+
+const unameSaying = async (t, system) => {
+  const bin = await temporary(t);
+  await writeFile(join(bin, "uname"), `#!/bin/sh\necho ${system}\n`);
+  await chmod(join(bin, "uname"), 0o755);
+  return { PATH: `${bin}:${process.env.PATH}` };
+};
+
+test("On macOS a step from a saved project's folder typed in another case joins that project, and on Linux it adds no project either.", unixTodo, async (t) => {
+  const root = await realpath(await temporary(t));
+  const typed = join(root, "apps", "demo");
+  await mkdir(typed, { recursive: true });
+  const { db, options } = await agentTodo(t, typed);
+  const { row: project } = await db.addProject({ name: "demo", folder: join(root, "Apps", "demo") });
+  const todo = (env, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd: typed, env: { ...options.env, ...env } }));
+  const mac = await unameSaying(t, "Darwin"), linux = await unameSaying(t, "Linux");
+  const onMac = await todo(mac, "add", "Pack the notes", "From the folder typed in lower case");
+  await todo(mac, "start", onMac);
+  assert.equal(await todo(mac, "list"), listLine(onMac, "doing", "Pack the notes"));
+  const onLinux = await todo(linux, "add", "Check the build", "From the same typed folder");
+  same(await db.projects(), [clone(project)]);
+  same(await db.read("SELECT id, project, folder FROM todos ORDER BY rowid;"), [
+    { id: onMac, project: project.id, folder: typed }, { id: onLinux, project: "", folder: typed },
+  ]);
 });
 
 test("The agent command shows how to add, start, finish and list steps.", unixTodo, async (t) => {

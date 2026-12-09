@@ -13,8 +13,11 @@ import { runTodo, todoOn, tellAgents, toldWords } from "./todo-switch.js";
 import { mapSeries, tryOrAsync } from "./pure.js";
 import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
 import { currentSteps, endedPlans, endedSteps } from "./todo-sql.js";
+import { platformKnown } from "./platform-host.js";
 
 
+const placeHere = (machine, folder) => placeOf(machine, folder, platformKnown);
+const withOpenSpaces = (projects) => withSpaces(projects, spaces(), home(), platformKnown);
 const NEXT_SHOWN = 3;
 const ROWS_SHOWN = 20;
 const ROWS_LEAST = 5;
@@ -68,7 +71,7 @@ export class Tasks {
 
   frontPlace() {
     const active = spaces().find((s) => s.active);
-    return placeOf(active?.machine, active?.folder || home());
+    return placeHere(active?.machine, active?.folder || home());
   }
 
   frontMachine() { return spaces().find((s) => s.active)?.machine ?? ""; }
@@ -87,7 +90,7 @@ export class Tasks {
 
   viewedPlace() {
     const active = spaces().find((s) => s.active);
-    if (active?.folder && (active.machine || placeOf(null, active.folder) !== placeOf(null, home()))) return this.frontProject();
+    if (active?.folder && (active.machine || placeHere(null, active.folder) !== placeHere(null, home()))) return this.frontProject();
     const mine = this.spaceAgents();
     const touched = (t) => Math.max(t.created ?? 0, t.started_at ?? 0, t.done_at ?? 0, t.last ?? 0);
     return [...this.todos, ...this.past].filter((t) => t.by && mine.has(seenAddress(t.by, t.on))).toSorted((a, b) => touched(b) - touched(a))[0]?.place ?? null;
@@ -100,7 +103,7 @@ export class Tasks {
   frontProject() {
     const key = this.frontPlace();
     const holds = (place) => key === place || key.startsWith(`${place}/`);
-    const places = [...(this.projects ?? []).filter((p) => !p.auto).map((p) => placeOf(p.machine, p.folder)), ...[...this.todos, ...this.past].map((t) => t.place)];
+    const places = [...(this.projects ?? []).filter((p) => !p.auto).map((p) => placeHere(p.machine, p.folder)), ...[...this.todos, ...this.past].map((t) => t.place)];
     return places.filter(holds).toSorted((a, b) => b.length - a.length)[0] ?? key;
   }
 
@@ -110,7 +113,7 @@ export class Tasks {
     const front = this.frontKey();
     if (front === this.front) return;
     this.front = front;
-    if (this.projects) this.projects = withSpaces(this.projects.filter((p) => !p.auto), spaces(), home());
+    if (this.projects) this.projects = withOpenSpaces(this.projects.filter((p) => !p.auto));
     const machine = this.frontMachine();
     if (machine !== this.frontOn) this.switchOn(machine, cx, true);
     this.frontOn = machine;
@@ -154,7 +157,7 @@ export class Tasks {
 
   async read() {
     const [projects, here] = await Promise.all([tryOrAsync(() => this.db.read(PROJECTS)), this.stepsOn("")]);
-    const nextProjects = withSpaces(projects ?? this.projects ?? [], spaces(), home());
+    const nextProjects = withOpenSpaces(projects ?? this.projects ?? []);
     const machines = [...new Set(nextProjects.map((p) => p.machine).filter(Boolean))];
     const there = await Promise.all(machines.map((m) => this.stepsOn(m)));
     const unread = Object.fromEntries(machines.map((m, i) => [m, !there[i]]));
@@ -162,7 +165,7 @@ export class Tasks {
     const kept = (field) => found.flatMap(([on, rows]) => rows?.[field] ?? this[field].filter((t) => t.on === on));
     const todos = kept("todos"), past = kept("past");
     if (this.projects && JSON.stringify([nextProjects, unread]) === JSON.stringify([this.projects, this.unread]) && sameRows(todos, this.todos) && sameRows(past, this.past)) return false;
-    this.projects = withSpaces(nextProjects.filter((p) => !p.auto), spaces(), home());
+    this.projects = withOpenSpaces(nextProjects.filter((p) => !p.auto));
     this.todos = todos;
     this.past = past;
     this.unread = unread;

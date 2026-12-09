@@ -65,7 +65,7 @@ const storedTodo = (project, extra = {}) => ({ id: project, project, text: TODO_
 const writeTodo = async (db, step) => {
   const { q } = await load("kanso-panel/kdb.js", ["q"]);
   const columns = ["id", "project", "text", "created", "by", "detail", "started_at", "done_at", "by_name"]
-    .concat(step.by_since == null ? [] : ["by_since"]);
+    .concat(["by_since", "folder"].filter((key) => step[key] != null));
   const values = columns.map((key) => q(step[key])).join(",");
   await db.run(`INSERT INTO todos(${columns.join(",")}) VALUES(${values});`);
 };
@@ -159,6 +159,27 @@ test("Tasks shows the saved repository's to-do from an unsaved space in a subfol
 
   const { page } = await startTasks(db, { spaces: activeSpace(mobile) });
   assert.ok(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), "The repository's to-do is visible in Mobile");
+});
+
+test("Tasks shows an agent's steps from a folder that is not a project, in that folder's space and in a subfolder's.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  const todo = storedTodo("loose", { project: "", folder: shop.folder });
+  await writeTodo(db, todo);
+  for (const space of [shop, { ...shop, id: "src", folder: `${shop.folder}/src` }]) {
+    const { page } = await startTasks(db, { spaces: activeSpace(space) });
+    assert.ok(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), space.folder);
+  }
+  same(await db.projects(), []);
+});
+
+test("On macOS and Windows Tasks shows a step whose folder differs from the space's only in case, and on Linux it does not.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  const todo = storedTodo("cased", { project: "", folder: shop.folder.toUpperCase() });
+  await writeTodo(db, todo);
+  for (const [platform, shown] of [["macos", true], ["windows", true], ["linux", false]]) {
+    const { page } = await startTasks(db, { spaces: activeSpace(shop), window: () => ({ platform }) });
+    assert.equal(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), shown, platform);
+  }
 });
 
 test("Tasks redraws for the sidebar's active project within 300 ms even when no to-dos change.", async (t) => {

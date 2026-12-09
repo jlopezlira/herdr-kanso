@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile, realpath, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { load, clone, temporary, exec, until, elements, watchPopups, watchLines, failure, context, gitOk, fileExists as exists, gpuiHost, popoverHost, keyboard, texts, calls as calls_ } from "./helpers.mjs";
+import { load, clone, temporary, exec, databaseTimer, until, elements, watchPopups, watchLines, failure, context, gitOk, fileExists as exists, gpuiHost, popoverHost, keyboard, texts, calls as calls_ } from "./helpers.mjs";
 import { loadSidebar, mountedState, withParts, recorder } from "./sidebar-fixtures.mjs";
 
 const NAMES = ["placeKey", "keyOfSpace", "keyOfProject", "closedProjects", "shownNames", "startingProjects", "parseWorktreeList", "addWorktree", "worktreesOf", "missingFolders", "folderName", "trimmed"];
@@ -78,6 +78,47 @@ test("projects are kept in the database: added once, removed without coming back
   await db.relocateProject(fury.id, "/b/fury");
   await db.setProjectAgent(fury.id, "codex");
   assert.deepEqual(clone((await db.projects()).map((p) => [p.name, p.folder, p.agent])), [["agile", "/a/agile", null], ["fury app", "/b/fury", "codex"]]);
+});
+
+const platformKdb = async (t, platform) => {
+  const dir = await temporary(t);
+  const { Kdb } = await load("kanso-spaces/kdb.js", ["Kdb"], { exec, appHome: () => dir, window: () => ({ platform }) });
+  return new Kdb(databaseTimer, join(dir, "kanso"));
+};
+
+test("on macOS and Windows a folder written in another case is the same project: its space is open, adding it again finds it, and moving another there is refused; on Linux they stay two", async (t) => {
+  const kept = { id: "demo", name: "demo", folder: "/Users/me/Apps/demo", machine: "" };
+  const open = [{ folder: "/Users/me/apps/demo/", machine: null }];
+  for (const [platform, one] of [["macos", true], ["windows", true], ["linux", false]]) {
+    const { closedProjects, startingProjects } = await load("kanso-spaces/projects.js", NAMES, { exec, window: () => ({ platform }) });
+    assert.equal(closedProjects([kept], open, "/Users/me").length, one ? 0 : 1, platform);
+    assert.equal(startingProjects([...open, { folder: kept.folder, machine: null }], "/Users/me").length, one ? 1 : 2, platform);
+  }
+  for (const [platform, one] of [["macos", true], ["linux", false]]) {
+    const db = await platformKdb(t, platform);
+    await db.addProject({ name: "demo", folder: kept.folder }, 1);
+    const again = await db.addProject({ name: "demo", folder: "/Users/me/apps/demo" }, 2);
+    assert.equal(again.existed, one, platform);
+    assert.equal((await db.projects()).length, one ? 1 : 2, platform);
+    const web = await db.addProject({ name: "web", folder: "/Users/me/web" }, 3);
+    const moved = db.relocateProject(web.row.id, "/Users/me/APPS/DEMO");
+    await (one ? assert.rejects(moved, /already a project/) : moved);
+  }
+});
+
+test("on macOS one folder kept as two projects in different case becomes the one you added, with every step, pull request and the agent; Linux keeps both", async (t) => {
+  for (const [platform, shown] of [["macos", ["mine", "web"]], ["linux", ["todo", "mine", "web"]]]) {
+    const db = await platformKdb(t, platform);
+    await db.run(`INSERT INTO projects(id,name,folder,machine,added,agent) VALUES('todo','demo','/Users/me/apps/demo','',1700000000000,'codex'),('mine','demo','/Users/me/Apps/demo','',1700000000123,NULL),('web','web','/Users/me/web','',1700000000456,NULL);
+      INSERT INTO todos(id,project,text,created) VALUES('s1','todo','Pack',1),('s2','mine','Ship',2);
+      INSERT INTO pr_repos(id,provider,host,owner,name,project_id) VALUES('r1','github','github.com','me','demo','todo');`);
+    const { Spaces } = await loadSpaces({ window: () => ({ platform }), spaces: () => [], home: () => "", shared: () => [], setShared: () => {}, fileApi: () => ({ existing: async (folders) => folders }) });
+    assert.deepEqual(clone((await new Spaces().publishRegistry(db)).map((p) => p.id)), shown, platform);
+    const kept = platform === "macos" ? "mine" : "todo";
+    assert.deepEqual(clone(await db.read("SELECT project FROM todos ORDER BY id;")).map((s) => s.project), [kept, "mine"], platform);
+    assert.equal((await db.read("SELECT project_id FROM pr_repos;"))[0].project_id, kept, platform);
+    assert.equal((await db.projects()).find((p) => p.id === kept).agent, "codex", platform);
+  }
 });
 
 test("a worktree is made in Kanso's folder, and a branch that has one already is found there", async (t) => {

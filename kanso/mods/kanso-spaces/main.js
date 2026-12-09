@@ -23,7 +23,7 @@ import { Store } from "./store.js";
 import { Kdb, kdbOn, restDue, machinesToAsk, worktreeBase, newId } from "./kdb.js";
 import { agentSnapshot, agentTargets, observedAgents, targetOf, parseTarget, returnSignature, RETURN_LABEL, AWAY_PIECE, destinationOf, livePlaces } from "./since-left-model.js";
 import { SinceLeft } from "./since-left.js";
-import { REGISTRY, keyOfSpace, keyOfProject, placeKey, defaultBranch, closedProjects, shownNames, startingProjects, folderName, addWorktree, worktreesOf, missingFolders, trimmed, sameProjects } from "./projects.js";
+import { REGISTRY, keyOfSpace, keyOfProject, placeKey, samePlace, sameFolders, defaultBranch, closedProjects, shownNames, startingProjects, folderName, addWorktree, worktreesOf, missingFolders, trimmed, sameProjects } from "./projects.js";
 import { sleepingNow, asleepGroups, nameOf, seenNow, conversationOfThread, shownThread, terminalNames, agentKey, SHOWN_LABEL, PROJECT_LABEL, ID_LABEL } from "./roster.js";
 import { pollable, activePlaces } from "./background.js";
 import { listKey, moveTo, plainKey } from "./listkeys.js";
@@ -185,9 +185,7 @@ const label = (address, key, value) => hc(["label", address, `${key}=${value ?? 
 
 // The projects, as every view of the sidebar draws them (the database read last, which local folders are gone).
 const registry = () => { const rows = shared(REGISTRY); return Array.isArray(rows) ? rows : []; };
-// A sleep's key as a project's (a trailing / never makes two of one place).
-const sameKey = (key) => { const i = String(key).indexOf(":"); return `${key.slice(0, i)}:${trimmed(key.slice(i + 1))}`; };
-const projectAt = (key) => registry().find((p) => keyOfProject(p) === sameKey(key)) ?? null;
+const projectAt = (key) => registry().find((p) => samePlace(keyOfProject(p), key)) ?? null;
 const ROW_SHARED = [REGISTRY, NEEDS_YOU, RUN_FAILURES, "strip.state", SLEEP_PENDING, SLEEP_WAKING, SLEEP_FAILED, FORGET_HELD, KNOWN_AGENTS, "space.colors"];
 const checksOn = () => runs("agents.checks", pieces(shared));
 const rowInputs = () => ({ spaces: spaces(), panes: panes(), terminals: terminals(), agents: withLimits(withNeeds(agents(), terminals(), checksOn()), terminals()), machines: machines(), focused: focused(), front: window()?.active === true, keys: keys(),
@@ -207,7 +205,7 @@ const narrowAt = (width) => (width ?? SIDEBAR.w) < SIDEBAR.narrow;
 const spaceAt = (id) => spaces().findIndex((s) => s.id === id);
 // Where a new agent of a project goes. Plain data, so a menu can be given it.
 const placeOfSpace = (w) => {
-  const project = registry().find((p) => keyOfProject(p) === keyOfSpace(w, home())) ?? null;
+  const project = registry().find((p) => samePlace(keyOfProject(p), keyOfSpace(w, home()))) ?? null;
   return { space: w.id, folder: w.folder || (w.machine ? null : home()), machine: w.machine ?? "", project: project?.id ?? null, name: w.name };
 };
 const placeOfKey = (key, project = projectAt(key)) => {
@@ -606,7 +604,10 @@ export default class Spaces extends RetryingView {
   }
 
   async publishRegistry(kdb) {
-    const list = await kdb.projects();
+    const read = await kdb.projects();
+    const merges = sameFolders(read);
+    if (merges.length) await kdb.mergeProjects(merges);
+    const list = merges.length ? await kdb.projects() : read;
     const folders = list.filter((p) => !p.machine).map((p) => p.folder);
     const signature = JSON.stringify([list, folders]), now = Date.now();
     if (signature !== this.folderSignature || now - this.foldersAt >= 300000) {
@@ -650,7 +651,7 @@ export default class Spaces extends RetryingView {
       try {
         const { row, existed } = await this.db().addProject({ name: name || folderName(folder), folder, machine: "" });
         await this.publishRegistry(this.db());
-        const open = spaces().find((w) => keyOfSpace(w, home()) === keyOfProject(row));
+        const open = spaces().find((w) => samePlace(keyOfSpace(w, home()), keyOfProject(row)));
         if (existed) notify({ title: `${row.name} is already one of your projects`, level: "info", timeout: 4000 });
         closeOverlay(props().overlay);
         // Then which agent: the ones you have installed, none chosen for you.
@@ -2107,7 +2108,7 @@ export default class Spaces extends RetryingView {
     const key = placeKey(place.machine, place.folder || home());
     this.db().schedules().then(async (rows) => {
       const outcomes = await runOutcomes(this.db());
-      this.schedules = rows.map(scheduleOf).filter((s) => s.project === key).map((s) => ({ ...s, ...outcomeIn(outcomes, s.id) }));
+      this.schedules = rows.map(scheduleOf).filter((s) => samePlace(s.project, key)).map((s) => ({ ...s, ...outcomeIn(outcomes, s.id) }));
       this.redraw(cx);
     }).catch(() => {});
   }
@@ -2151,7 +2152,7 @@ export default class Spaces extends RetryingView {
 
   runFailureRow(key, id, c) {
     const failed = Array.isArray(shared(RUN_FAILURES)) ? shared(RUN_FAILURES) : [];
-    const list = failed.filter((r) => r.s?.project === key && r.failed.at > (this.retried?.[r.s.id] ?? 0));
+    const list = failed.filter((r) => r.s && samePlace(r.s.project, key) && r.failed.at > (this.retried?.[r.s.id] ?? 0));
     if (!list.length) return [];
     const text = list.length === 1 ? "A scheduled run did not start" : `${list.length} scheduled runs did not start`;
     return [item(failureLine({ text, fix: "Retry", detail: list.at(-1).failed.why ?? "" })(`run-failed-${id}`, c, { onClick: (cx) => { list.forEach((r) => this.retryRun(r.s)); this.redraw(cx); } }), H.line)];

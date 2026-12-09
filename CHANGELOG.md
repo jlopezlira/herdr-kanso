@@ -37,6 +37,7 @@ the branch's rules.
 
 - Go to (Cmd+P, or Ctrl+Shift+K on Windows and Linux) lists each agent and terminal by the name the sidebar shows, under its project, instead of one row per tab named by the tab's number. Typing that name finds it, and Enter goes to its pane. (#558)
 - In Go to, each project is a row as large as the sidebar's, with its agents and terminals one step in under it and each helper one step further under its agent. Enter or a click on a project goes to that project.
+- An agent's to-do steps no longer add its folder to your projects: the steps show in Tasks for that folder's space without a project. On macOS and Windows, a folder written in another case is the same project, and projects that were one folder in two cases become one, keeping their steps, pull requests and agent. (#562)
 
 ## [4.4.1] - 2026-12-08
 

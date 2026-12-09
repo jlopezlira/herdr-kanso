@@ -1,4 +1,4 @@
-import { paths, pathApi, appHomeDir } from "./platform-paths.js";
+import { paths, pathApi, appHomeDir, folderKey } from "./platform-paths.js";
 // Kanso's one database, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
 // Agents are keyed by conversation: a terminal's address is reused.
 // Every change that needs to hold the row says whether it did, so a window that lost it never acts as if it had.
@@ -6,7 +6,7 @@ import { appHome } from "herdr";
 import { mapSeries, parseOr } from "./pure.js";
 import { Database, lostCall } from "./platform-database.js";
 import { sqliteLimit, CALL_MS } from "./platform-sqlite.js";
-import { serviceOn } from "./platform-host.js";
+import { serviceOn, platformKnown } from "./platform-host.js";
 import { systemApi } from "./platform-system.js";
 export { CALL_MS };
 
@@ -73,7 +73,7 @@ export function asOfText(at, now) {
 export const conversationOf = (file) => String(file ?? "").match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/)?.[1] ?? null;
 
 // Columns added after a table's first release: [table, name, type].
-const ADDED = [["agents", "project", "TEXT"], ["agents", "project_at", "INTEGER"], ["picture_scans", "mark", "TEXT"], ["since_events", "did", "TEXT"], ["pr_items", "checks", "TEXT"], ["pr_items", "created_at", "TEXT"], ["todos", "by", "TEXT"], ["todos", "detail", "TEXT"], ["todos", "started_at", "INTEGER"], ["todos", "by_name", "TEXT"], ["todos", "by_since", "INTEGER"]];
+const ADDED = [["agents", "project", "TEXT"], ["agents", "project_at", "INTEGER"], ["picture_scans", "mark", "TEXT"], ["since_events", "did", "TEXT"], ["pr_items", "checks", "TEXT"], ["pr_items", "created_at", "TEXT"], ["todos", "by", "TEXT"], ["todos", "detail", "TEXT"], ["todos", "started_at", "INTEGER"], ["todos", "by_name", "TEXT"], ["todos", "by_since", "INTEGER"], ["todos", "folder", "TEXT"]];
 // What the old Sleep kept, dropped once: a sleep is now a label on its terminal.
 const GONE_TABLES = ["issues", "issue_boards", "issue_links"];
 const DROPPED = ["sleep_id", "restore", "step", "step_at", "sent_at", "nudged_at", "why"];
@@ -320,19 +320,36 @@ export class Kdb extends Database {
     return this.run(["BEGIN IMMEDIATE;", ...rows, `INSERT OR IGNORE INTO meta(key,value) VALUES('projects','${n(now)}');`, "COMMIT;"]);
   }
   // A place added again comes back (with its name) instead of standing twice; `existed`: it was there already.
+  async sameFolder(machine, folder) {
+    const key = (path) => folderKey(path, platformKnown(machine || null));
+    return (await this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`)).filter((p) => key(p.folder) === key(folder));
+  }
   async addProject({ name, folder, machine = "" }, now = Date.now()) {
-    const was = (await this.read(`SELECT * FROM projects WHERE machine=${q(machine)} AND folder=${q(folder)};`))[0] ?? null;
-    const [row] = await this.run(`INSERT INTO projects(id,name,folder,machine,added) VALUES(${q(newId())},${q(name)},${q(folder)},${q(machine)},${n(now)})
+    const there = await this.sameFolder(machine, folder);
+    const was = there.find((p) => p.removed == null) ?? there.find((p) => p.folder === folder) ?? there[0] ?? null;
+    const [row] = await this.run(`INSERT INTO projects(id,name,folder,machine,added) VALUES(${q(newId())},${q(name)},${q(was?.folder ?? folder)},${q(machine)},${n(now)})
       ON CONFLICT(machine,folder) DO UPDATE SET name=CASE WHEN projects.removed IS NULL THEN projects.name ELSE excluded.name END, removed=NULL RETURNING *;`);
     return { row, existed: Boolean(was && was.removed == null) };
   }
   removeProject(id, now = Date.now()) { return this.held(`UPDATE projects SET removed=${n(now)} WHERE id=${q(id)} AND removed IS NULL RETURNING id;`); }
   // Throws when another project is already there.
-  relocateProject(id, folder) {
+  async relocateProject(id, folder) {
+    const taken = new Error("That folder is already a project.");
+    const [moved] = await this.read(`SELECT machine FROM projects WHERE id=${q(id)};`);
+    const there = (await this.sameFolder(moved?.machine ?? "", folder)).filter((p) => p.id !== id);
+    if (there.some((p) => p.removed == null)) throw taken;
     // A project you removed from there does not hold the place.
-    return this.run(`BEGIN IMMEDIATE;DELETE FROM projects WHERE removed IS NOT NULL AND folder=${q(folder)} AND machine=(SELECT machine FROM projects WHERE id=${q(id)});
-      UPDATE projects SET folder=${q(folder)} WHERE id=${q(id)};COMMIT;`)
-      .catch((e) => { throw new Error(/UNIQUE/.test(e.message) ? "That folder is already a project." : e.message); });
+    return this.run(`BEGIN IMMEDIATE;${there.map((p) => `DELETE FROM projects WHERE id=${q(p.id)};`).join("")}UPDATE projects SET folder=${q(folder)} WHERE id=${q(id)};COMMIT;`)
+      .catch((e) => { throw /UNIQUE/.test(e.message) ? taken : e; });
+  }
+  mergeProjects(merges) {
+    const into = ({ keep, drop }) => {
+      const ids = drop.map(q).join(",");
+      return [`UPDATE todos SET project=${q(keep)} WHERE project IN (${ids});`, `UPDATE pr_repos SET project_id=${q(keep)} WHERE project_id IN (${ids});`,
+        `UPDATE projects SET agent=coalesce(agent,(SELECT agent FROM projects WHERE id IN (${ids}) AND agent IS NOT NULL ORDER BY added LIMIT 1)) WHERE id=${q(keep)};`,
+        `DELETE FROM projects WHERE id IN (${ids});`];
+    };
+    return this.run(["BEGIN IMMEDIATE;", ...merges.flatMap(into), "COMMIT;"]);
   }
   setProjectAgent(id, agent) { return this.run(`UPDATE projects SET agent=${q(agent)} WHERE id=${q(id)};`); }
 

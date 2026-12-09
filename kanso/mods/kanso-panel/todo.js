@@ -1,3 +1,5 @@
+import { folderKey } from "./platform-paths.js";
+
 export const TODO_MS = 4000;
 export const FOLLOW_MS = 300;
 export const SWITCH_MS = 15_000;
@@ -21,12 +23,12 @@ export function plansOf(todos) {
     .map(({ plan }) => plan);
 }
 
-export const placeOf = (machine, folder) => `${machine ?? ""}:${String(folder ?? "").replace(/\/+$/, "")}`;
+export const placeOf = (machine, folder, platformOf = () => null) => `${machine ?? ""}:${folderKey(String(folder ?? "").replace(/\/+$/, ""), platformOf(machine || null))}`;
 
-export function withSpaces(projects, spaces, homeDir) {
-  const known = new Set(projects.map((p) => placeOf(p.machine, p.folder)));
-  const opened = spaces.filter((s) => s.folder && placeOf(s.machine, s.folder) !== placeOf(null, homeDir))
-    .map((s) => ({ id: placeOf(s.machine, s.folder), name: s.name, folder: s.folder, machine: s.machine ?? null, auto: true }));
+export function withSpaces(projects, spaces, homeDir, platformOf = () => null) {
+  const known = new Set(projects.map((p) => placeOf(p.machine, p.folder, platformOf)));
+  const opened = spaces.filter((s) => s.folder && placeOf(s.machine, s.folder, platformOf) !== placeOf(null, homeDir, platformOf))
+    .map((s) => ({ id: placeOf(s.machine, s.folder, platformOf), name: s.name, folder: s.folder, machine: s.machine ?? null, auto: true }));
   return [...projects, ...opened.filter((p, i) => !known.has(p.id) && opened.findIndex((x) => x.id === p.id) === i)];
 }
 
