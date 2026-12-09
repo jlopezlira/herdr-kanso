@@ -10,6 +10,8 @@ const inkOf = ({ status, depth, current, dimmed }) => {
   return depth > 1 ? 'dim' : 'muted';
 };
 
+export const recapTip = (recap) => (recap ? tooltip({ label: recap }) : null);
+
 export const sessionRow = ({ program = 'p-claude', name, activity = null, step = null, time = null, place = null, placeTip = null, status = 'working', glow = null, depth = 1, guides = [], current = false, ground = true, selected = false, pinned = false, pinnable = true, menu = true, commands = 0, commandsTip = null, tools = [], refresh = false, drop = null, hover = false, focus = false, dimmed = false, failure = null, warning = null, recap = null }) => row({
   icon: program, name, mark: status, depth, guides, current: current && ground, selected, dimmed, hover, focus, drop, glint: glow ?? (status === 'working' ? 'working' : 'rest'),
   names: true, nameInk: inkOf({ status, depth, current, dimmed }),
@@ -18,6 +20,6 @@ export const sessionRow = ({ program = 'p-claude', name, activity = null, step =
   detail: place && { text: place, tip: placeTip }, meta: failure ? { text: failure, tone: 'blocked' } : !activity && time && { text: time, tone: status === 'blocked' ? 'blocked' : null },
   wash: status === 'blocked' && !current ? 'blocked' : null, flag: pinned ? 'lu-pin' : null, chip: commands && { label: commands, tip: commandsTip },
   action: failure ? { label: 'Undo', kind: 'quiet' } : refresh ? { kind: 'icon', icon: 'lu-refresh-cw', label: 'Refresh' } : null,
-  tip: recap && tooltip({ label: recap }),
+  tip: recapTip(recap),
   actions: [...tools, pinnable && { icon: 'lu-pin', label: pinned ? 'Unpin' : 'Pin to the top' }, menu && { icon: 'lu-ellipsis', label: 'More' }].filter(Boolean),
 });
