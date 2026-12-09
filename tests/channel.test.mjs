@@ -148,7 +148,7 @@ const workflow = (name) => readFile(new URL(name, workflows), "utf8");
 test("Workflows publish a beta from develop, a release candidate on demand, and a stable release from main", async () => {
   const ci = await workflow("ci.yml");
   assert.match(ci, /branches: \[main, develop\]/);
-  assert.match(ci, /KANSO_BRANCH: \$\{\{ github\.ref_name \}\}/);
+  assert.match(ci, /KANSO_BRANCH: \$\{\{ github\.base_ref \|\| github\.ref_name \}\}/);
   const stable = ci.slice(ci.indexOf("\n  stable:"));
   assert.match(stable, /needs: platform\n    if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/, "a stable release waits for all three platforms");
   assert.match(stable, /uses: \.\/\.github\/workflows\/release\.yml\n    with:\n      kind: stable\n      branch: main/);
@@ -216,10 +216,16 @@ test("Beta, release candidate and stable workflows pass the required signing sec
   for (const asset of [archive, `${archive}.sig`]) assert.ok(command.includes(`"${asset}"`));
 });
 
-test("CI runs only on pushes to main and develop, never cancels a run, and every job of every workflow has a time limit", async () => {
+test("CI runs on pushes to main and develop and on a pull request only while it carries the platform-check label, tests its head, never cancels a run, and every job of every workflow has a time limit", async () => {
   const ci = await workflow("ci.yml");
-  assert.match(ci, /^on:\n  push:\n    branches: \[main, develop\]\n/m);
-  assert.doesNotMatch(ci, /pull_request|cancel-in-progress/, "pull requests are checked locally before they are opened");
+  assert.match(ci, /^on:\n  push:\n    branches: \[main, develop\]\n  pull_request:\n    types: \[labeled, synchronize\]\n/m);
+  const platform = ci.slice(ci.indexOf("\n  platform:"), ci.indexOf("\n    strategy:"));
+  assert.match(platform, /github\.event_name == 'push'\n/);
+  assert.match(platform, /\|\| \(github\.event\.action == 'labeled' && github\.event\.label\.name == 'platform-check'\)\n/);
+  assert.match(platform, /\|\| \(github\.event\.action == 'synchronize' && contains\(github\.event\.pull_request\.labels\.\*\.name, 'platform-check'\)\)$/);
+  assert.match(ci, /ref: "\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}"/, "a pull request run tests its head, not a merge commit");
+  assert.match(ci, /needs: platform\n    if: \$\{\{ !cancelled\(\) && needs\.platform\.result != 'skipped' \}\}/);
+  assert.doesNotMatch(ci, /cancel-in-progress/);
   for (const name of await readdir(workflows)) {
     const text = await workflow(name);
     const jobs = text.slice(text.indexOf("\njobs:")).match(/^  [\w-]+:$/gm);

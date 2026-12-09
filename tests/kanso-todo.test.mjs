@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appendFile, chmod, copyFile, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clone, exec, fileExists, git, load, same, stdoutOf, temporary } from "./helpers.mjs";
 import { CASE_PAIRS } from "./case-keys.mjs";
@@ -108,7 +108,7 @@ const unameSaying = async (t, system) => {
   const bin = await temporary(t);
   await writeFile(join(bin, "uname"), `#!/bin/sh\necho ${system}\n`);
   await chmod(join(bin, "uname"), 0o755);
-  return { PATH: `${bin}:${process.env.PATH}` };
+  return { PATH: `${bin}${delimiter}${process.env.PATH}` };
 };
 const todoWith = (options) => (env, cwd, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd, env: { ...options.env, ...env } }));
 const onMacAndLinux = async (t, options) => {
@@ -138,20 +138,21 @@ test("On macOS a step from a saved project's folder typed in another case joins 
 
 test("On macOS a step joins its project and finds the agent's other steps when the folder differs in a non-ASCII letter's case or its Unicode form; on Linux they stay apart.", unixTodo, async (t) => {
   const root = await realpath(await temporary(t));
-  const composed = join(root, "Caf\u{e9}"), decomposed = join(root, "cafe\u{301}"), team = join(root, "équipe");
-  for (const dir of [composed, decomposed, team]) await mkdir(dir);
+  const composed = join(root, "Caf\u{e9}"), team = join(root, "équipe");
+  for (const dir of [team, join(root, "cafe\u{301}")]) await mkdir(dir);
+  const decomposed = await stdoutOf("sh", ["-c", "pwd -P"], { cwd: join(root, "cafe\u{301}") });
   const { db, options } = await agentTodo(t, team);
   const { row: project } = await db.addProject({ name: "Équipe", folder: join(root, "Équipe") });
+  await db.run(`INSERT INTO todos(id,project,folder,text,created,by) VALUES('first','','${composed}','Pack the notes',1,'${terminalId}');`);
   const { todo, mac, linux } = await onMacAndLinux(t, options);
   const inTeam = await todo(mac, team, "add", "Plan the week", "From the project's folder typed in lower case");
-  const first = await todo(mac, composed, "add", "Pack the notes", "From the composed folder");
   const second = await todo(mac, decomposed, "add", "Ship the notes", "From the decomposed folder in lower case");
-  await todo(mac, decomposed, "start", first);
-  assert.equal(await todo(mac, decomposed, "list"), [listLine(first, "doing", "Pack the notes"), listLine(second, "next", "Ship the notes")].join("\n"));
+  await todo(mac, decomposed, "start", "first");
+  assert.equal(await todo(mac, decomposed, "list"), [listLine("first", "doing", "Pack the notes"), listLine(second, "next", "Ship the notes")].join("\n"));
   const onLinux = await todo(linux, decomposed, "add", "Check the build", "On Linux");
   assert.equal(await todo(linux, decomposed, "list"), listLine(onLinux, "next", "Check the build"));
   await storedSteps(db, project, [
-    { id: inTeam, project: project.id, folder: team }, { id: first, project: "", folder: composed },
+    { id: "first", project: "", folder: composed }, { id: inTeam, project: project.id, folder: team },
     { id: second, project: "", folder: composed }, { id: onLinux, project: "", folder: decomposed },
   ]);
 });
