@@ -3,7 +3,7 @@ import { paths } from "./platform-paths.js";
 // fold state lives in main.js.
 import { div } from "gpui-kit";
 import { run, openOverlay } from "herdr";
-import { NAME_LABEL, helperTitle, subStatus } from "./marks.js";
+import { NAME_LABEL, helperTitle, subStatus, programOf } from "./marks.js";
 import { tellsSomething } from "./pure.js";
 import { parseProcesses, etimeMs } from "./procs.js";
 import { oneLine } from "./since-left-model.js";
@@ -14,7 +14,7 @@ import { sessionRow } from "./session-row.js";
 import { SNOOZE_LABEL } from "./limits-model.js";
 export { SNOOZE_LABEL };
 
-export { NAME_LABEL, subStatus };
+export { NAME_LABEL, subStatus, programOf };
 
 
 // Native GPUI motion, no per-frame script; fold and pill share the pace so they move together.
@@ -310,8 +310,6 @@ export function withTerminals(list, ps, ss) {
 export const mostUrgent = (list) => list.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
 
 const GUIDE_KIND = { "├": "tee", "└": "end", "│": "pass" };
-// The program's own art, or the terminal's icon for a terminal or an unknown program.
-export const programOf = (a) => (a.program?.icon ? { icon: a.program.icon, tint: a.program.tint } : "terminal");
 const tasksTip = (tasks) => tasks.map((x) => `${clipped(x.command)} \u00b7 ${x.time}`).join("\n");
 
 // A sub-agent's tree lines (├ └ │), one per depth below `base`, as the row's guides.

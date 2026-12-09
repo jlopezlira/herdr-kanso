@@ -1,17 +1,34 @@
 import { View } from "gpui-kit";
 import { v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, focused, run, hc, theme, props, closeOverlay } from "herdr";
-import { menuList, menuHeading } from "./ui-menu.js";
+import { menuHeading } from "./ui-menu.js";
 import { TextField, field } from "./ui-field.js";
-import { G, tokens } from "./ui.js";
-import { shownName, helperName, subStatus } from "./marks.js";
+import { G, H, tokens } from "./ui.js";
+import { row as kitRow } from "./kit.js";
+import { projectRow } from "./project-row.js";
+import { sessionRow } from "./session-row.js";
+import { shownName, helperName, subStatus, programOf } from "./marks.js";
 import { listedMachines } from "./machines.js";
 import { plural } from "./pure.js";
-import { GOTO_ROWS, gotoRows, pickable, startAt, stepped } from "./goto-model.js";
+import { GOTO_ROWS, gotoRows, startAt, stepped } from "./goto-model.js";
 
 const FOCUS_AGAIN_MS = 600;
 const nameOf = (pane) => shownName(pane.terminal, pane);
-const headingOf = (space) => [space.name, space.machine].filter(Boolean).join(" \u{b7} ");
+
+const ACTIONS = {
+  earlier: (row) => ({ icon: row.open ? "lu-chevron-up" : "lu-chevron-down", name: `Earlier: ${plural(row.count, "quiet project", "quiet projects")}` }),
+  new: () => ({ icon: "lu-plus", name: "New tab" }),
+  space: (row) => ({ icon: "lu-plus", name: row.machine ? `New project on ${row.machine}` : "New project" }),
+};
+
+const GOES = {
+  project: (row) => run("space.select", { id: row.space.id }),
+  pane: (row) => run("pane.focus", { pane: row.pane }),
+  helper: (row) => run("terminal.peek", { terminal: row.address }),
+  tab: (row) => run("tab.select", { id: row.tab.id }),
+  new: () => run("tab.new"),
+  space: (row) => run("space.new", { machine: row.machine ?? "" }),
+};
 
 export default class GoTo extends View {
   init(_props, cx) {
@@ -27,7 +44,7 @@ export default class GoTo extends View {
       this.pick(this.rows(), startAt(this.rows(), this.query));
       next.notify();
     });
-    this.find.on("submit", (_e, next) => this.go(pickable(this.rows())[this.at], next));
+    this.find.on("submit", (_e, next) => this.go(this.rows()[this.at], next));
     this.find.focus();
     cx.timer.after(FOCUS_AGAIN_MS, () => this.find.focus());
     cx.timer.after(0, (next) => next.spawn(async (task) => {
@@ -42,9 +59,8 @@ export default class GoTo extends View {
   }
 
   pick(rows, at, reveal = true) {
-    const list = pickable(rows);
-    this.at = Math.min(Math.max(0, at), Math.max(0, list.length - 1));
-    if (reveal) this.scroll.scroll_to_item(rows.indexOf(list[this.at]));
+    this.at = Math.min(Math.max(0, at), Math.max(0, rows.length - 1));
+    if (reveal) this.scroll.scroll_to_item(this.at);
   }
 
   close() {
@@ -55,17 +71,13 @@ export default class GoTo extends View {
     if (!row) return;
     if (row.kind === "earlier") {
       this.earlier = !this.earlier;
-      this.pick(this.rows(), pickable(this.rows()).findIndex((each) => each.kind === "earlier"));
+      this.pick(this.rows(), this.rows().findIndex((each) => each.kind === "earlier"));
       this.find.focus();
       cx?.notify();
       return;
     }
     this.close();
-    if (row.kind === "pane") run("pane.focus", { pane: row.pane });
-    else if (row.kind === "helper") run("terminal.peek", { terminal: row.address });
-    else if (row.kind === "tab") run("tab.select", { id: row.tab.id });
-    else if (row.kind === "new") run("tab.new");
-    else if (row.kind === "space") run("space.new", { machine: row.machine ?? "" });
+    GOES[row.kind]?.(row);
   }
 
   shut(row) {
@@ -74,24 +86,20 @@ export default class GoTo extends View {
     run("tab.close", { id: row.tab.id });
   }
 
-  line(row, lit) {
-    const selected = row === lit;
-    const onClick = (cx) => this.go(row, cx);
-    if (row.kind === "head") return { heading: headingOf(row.space) };
-    if (row.kind === "earlier") return { icon: row.open ? "chevron-up" : "chevron-down", label: `Earlier: ${plural(row.count, "quiet project", "quiet projects")}`, selected, onClick };
-    if (row.kind === "new") return { icon: "plus", label: "New tab", selected, onClick };
-    if (row.kind === "space") return { icon: "plus", label: row.machine ? `New project on ${row.machine}` : "New project", selected, onClick };
-    return { icon: row.program?.icon ?? null, label: row.name, hint: row.place ?? null, mark: row.status, checked: row.here, selected, onClick };
+  line(row, i, selected, c) {
+    const id = `kanso-goto-row-${i}`;
+    const more = { onClick: (cx) => this.go(row, cx) };
+    if (row.kind === "project") return projectRow({ name: row.name, machine: row.machine, selected })(id, c, more);
+    if (ACTIONS[row.kind]) return kitRow({ ...ACTIONS[row.kind](row), names: true, nameInk: "muted", selected })(id, c, more);
+    return sessionRow({ program: programOf(row), name: row.name, status: row.status ?? "none", depth: row.depth, guides: row.guides, place: row.place, checked: row.here, selected, pinnable: false, menu: false })(id, c, more);
   }
 
   render() {
     const c = tokens(theme());
     const rows = this.rows();
-    const list = pickable(rows);
     this.pick(rows, this.at ?? startAt(rows, this.query), this.at === null);
-    const lit = list[this.at];
-    const lines = rows.map((row) => this.line(row, lit));
-    const move = (by) => this.pick(rows, stepped(this.at, by, list.length));
+    const move = (by) => this.pick(rows, stepped(this.at, by, rows.length));
+    const lit = rows[this.at];
     return v_flex().id("kanso-goto").track_focus(this.handle).w_full().min_h(0).gap(G.xs).p(G.xs).bg(c.popover)
       .on_key_down((e, next) => {
         const k = e.key;
@@ -104,6 +112,7 @@ export default class GoTo extends View {
       })
       .child(menuHeading("Go to", c))
       .child(v_flex().p(G.xs).child(field("kanso-goto-find", this.find, c, { lead: "search", icon: "x", iconTip: "Close", onIcon: () => this.close(), spoken: "Go to" })))
-      .child(menuList("kanso-goto-list", { items: [{ scroll: lines, rows: Math.min(lines.length, GOTO_ROWS), handle: this.scroll }] }, c));
+      .child(v_flex().id("kanso-goto-list").flex_none().h(H.line * Math.min(rows.length, GOTO_ROWS)).px(G.sm).overflow_y_scrollbar().track_scroll(this.scroll)
+        .children(rows.map((row, i) => this.line(row, i, row === lit, c))));
   }
 }

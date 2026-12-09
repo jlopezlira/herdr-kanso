@@ -80,6 +80,7 @@ const COMMON = [
   { source: "kanso/mods/kanso-computers/reach.js", copies: ["kanso/mods/kanso-spaces/reach.js"] },
   { source: "kanso/mods/kanso-computers/nearby.js", copies: ["kanso/mods/kanso-spaces/nearby.js"] },
   { source: "kanso/mods/kanso-settings/defaults.js", copies: ["kanso/mods/kanso-tabs/defaults.js"] },
+  ...["project-row.js", "session-row.js"].map((file) => ({ source: `kanso/mods/kanso-spaces/${file}`, copies: [`kanso/mods/kanso-goto/${file}`] })),
   { source: "kanso/mods/kanso-spaces/machines.js", copies: ["kanso/mods/kanso-spend/machines.js", "kanso/mods/kanso-computers/machines.js", "kanso/mods/kanso-goto/machines.js"] },
   // Which panel is open, and the two hooks every panel uses to keep its own state.
   { source: "kanso/mods/kanso-panel/panel-state.js", copies: ["kanso/mods/kanso-tabs/panel-state.js"] },

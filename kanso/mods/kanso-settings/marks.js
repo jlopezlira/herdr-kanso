@@ -36,6 +36,8 @@ export const NAME_LABEL = "kanso.name";
 
 export const helperTitle = (k) => k.name || k.template || k.program?.name || k.address;
 export const helperName = (k) => k.labels?.[NAME_LABEL] || helperTitle(k);
+// The program's own art, or the terminal's icon for a terminal or an unknown program.
+export const programOf = (a) => (a.program?.icon ? { icon: a.program.icon, tint: a.program.tint } : "terminal");
 // Never done: a sub-agent reports to its parent, and the parent's done is the news.
 export const subStatus = (s) => (s === "error" ? "blocked" : s === "done" ? "idle" : ["working", "blocked", "idle"].includes(s) ? s : null);
 
