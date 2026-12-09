@@ -59,6 +59,8 @@ const reported = (chord) => {
   const { mods, key } = parse(chord);
   return mods.has("shift") && SHIFTED[key] ? chordOf(new Set([...mods].filter((mod) => mod !== "shift")), SHIFTED[key]) : null;
 };
+const HERDR_ON_LINUX = Object.freeze({ "cmd-p": "ctrl-shift-k" });
+const herdrChord = ([chord, action]) => [HERDR_ON_LINUX[canonical(chord)] ?? chord, action];
 const familyOf = (action) => String(action).replace(/-(?:left|right|up|down|\d+)$/, "");
 
 export const takenByOmarchy = (chord) => OMARCHY.has(asOmarchy(chord));
@@ -66,7 +68,7 @@ export const takenByOmarchy = (chord) => OMARCHY.has(asOmarchy(chord));
 export const chordsOf = (section) => new Set(Object.keys(section ?? {}).map(canonical));
 
 export function linuxSection(section, reserved = new Set()) {
-  const entries = Object.entries(section ?? {});
+  const entries = Object.entries(section ?? {}).map(herdrChord);
   const families = [...new Set(entries.filter(([chord]) => usesCmd(chord)).map(([, action]) => familyOf(action)))];
   const fixed = new Set([...reserved, ...entries.filter(([chord]) => !usesCmd(chord)).map(([chord]) => canonical(chord))]);
   const chosen = families.reduce((picked, family) => {

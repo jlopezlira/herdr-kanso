@@ -82,6 +82,7 @@
     "ctrl-shift-,": "kanso-tabs.settings",
     "ctrl-shift-s": "kanso-tabs.sim",
     "ctrl-shift-/": "mod.open:kanso-help",
+    "ctrl-shift-k": "mod.open:kanso-goto",
     "ctrl-alt-<": "kanso-strip.scroll-left",
     "ctrl-alt->": "kanso-strip.scroll-right",
     "ctrl-_": "kanso-strip.fewer",

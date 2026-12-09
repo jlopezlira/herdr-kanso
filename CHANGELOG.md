@@ -33,6 +33,10 @@ the branch's rules.
 
 - A long tooltip breaks between words over several lines instead of running off the window.
 
+### Fixed
+
+- Go to (Cmd+P, or Ctrl+Shift+K on Windows and Linux) lists each agent and terminal by the name the sidebar shows, under its project, instead of one row per tab named by the tab's number. Typing that name finds it, and Enter goes to its pane. (#558)
+
 ## [4.4.1] - 2026-12-08
 
 ### Fixed

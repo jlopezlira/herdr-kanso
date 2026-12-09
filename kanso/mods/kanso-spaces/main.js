@@ -1013,7 +1013,7 @@ export default class Spaces extends RetryingView {
   }
 
   openFind() {
-    if (shared("sidebar.collapsed") === true) { run("mod.open", { name: "picker" }); return; }
+    if (shared("sidebar.collapsed") === true) { run("mod.open", { name: "kanso-goto" }); return; }
     this.finding = true;
     this.find.focus();
     this.paint();
@@ -2779,7 +2779,7 @@ export default class Spaces extends RetryingView {
       presses: {
         plus: () => this.startMenu(view),
         "panel-left": () => this.toggleRail(),
-        ...(!collapsed || open ? { search: () => (collapsed ? run("mod.open", { name: "picker" }) : this.openFind()) } : {}),
+        ...(!collapsed || open ? { search: () => (collapsed ? run("mod.open", { name: "kanso-goto" }) : this.openFind()) } : {}),
         ...(collapsed ? { [open ? "chevron-up" : "chevron-down"]: more } : {}),
       },
       onOpen: (next) => { this.orderOpen = next ? form : null; this.paint(); },

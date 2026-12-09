@@ -81,7 +81,8 @@
     "ctrl-shift-,": "kanso-tabs.settings",
     "ctrl-shift-m": "kanso-tabs.sim",
     "ctrl-shift-/": "mod.open:kanso-help",
-    "ctrl-shift-?": "mod.open:kanso-help"
+    "ctrl-shift-?": "mod.open:kanso-help",
+    "ctrl-shift-k": "mod.open:kanso-goto"
   },
   "mod:kanso-spend": {
     "f5": "kanso-spend.refresh",
