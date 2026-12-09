@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { appendFile, chmod, copyFile, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clone, exec, fileExists, git, same, stdoutOf, temporary } from "./helpers.mjs";
+import { clone, exec, fileExists, git, load, same, stdoutOf, temporary } from "./helpers.mjs";
+import { CASE_PAIRS } from "./case-keys.mjs";
 import { temporaryKdb, temporaryKdbFile } from "./mod-fixtures.mjs";
 
 const todoScript = fileURLToPath(new URL("../kanso/mods/kanso-panel/kanso-todo", import.meta.url));
@@ -64,12 +65,10 @@ test("An agent in a subfolder can add detailed steps, start and finish them, and
   const detail = "Use the PR's changelog";
   const id = await run("add", `  ${text}  `, "  Use the PR's\n\tchangelog  ");
   assert.ok(id, "Add returns a step ID");
-  const [project, ...others] = await db.projects();
-  assert.equal(others.length, 0);
-  same({ name: project.name, folder: project.folder }, { name: basename(folder), folder });
+  same(await db.projects(), [], "a step adds no project");
 
-  const saved = async () => (await db.read("SELECT id, project, text, by, detail, started_at, done_at FROM todos;"))[0];
-  const step = { id, project: project.id, text, by: terminalId, detail, started_at: null, done_at: null };
+  const saved = async () => (await db.read("SELECT id, project, folder, text, by, detail, started_at, done_at FROM todos;"))[0];
+  const step = { id, project: "", folder, text, by: terminalId, detail, started_at: null, done_at: null };
   same(await saved(), step);
   expectCommand(await at(folder)("list"), listLine(id, "next", text));
 
@@ -103,6 +102,100 @@ test("An agent in a subfolder can add detailed steps, start and finish them, and
     listLine(doingId, "doing", doing),
     listLine(nextId, "next", next),
   ].sort());
+});
+
+const unameSaying = async (t, system) => {
+  const bin = await temporary(t);
+  await writeFile(join(bin, "uname"), `#!/bin/sh\necho ${system}\n`);
+  await chmod(join(bin, "uname"), 0o755);
+  return { PATH: `${bin}:${process.env.PATH}` };
+};
+const todoWith = (options) => (env, cwd, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd, env: { ...options.env, ...env } }));
+const onMacAndLinux = async (t, options) => {
+  const [mac, linux] = await macAndLinux(t);
+  return { todo: todoWith(options), mac, linux };
+};
+const macAndLinux = (t) => Promise.all(["Darwin", "Linux"].map((system) => unameSaying(t, system)));
+const storedSteps = async (db, project, steps) => {
+  same(await db.projects(), [clone(project)]);
+  same(await db.read("SELECT id, project, folder FROM todos ORDER BY rowid;"), steps);
+};
+
+test("On macOS a step from a saved project's folder typed in another case joins that project, and on Linux it adds no project either.", unixTodo, async (t) => {
+  const root = await realpath(await temporary(t));
+  const typed = join(root, "apps", "demo");
+  await mkdir(typed, { recursive: true });
+  const { db, options } = await agentTodo(t, typed);
+  const { row: project } = await db.addProject({ name: "demo", folder: join(root, "Apps", "demo") });
+  const todo = (env, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd: typed, env: { ...options.env, ...env } }));
+  const [mac, linux] = await macAndLinux(t);
+  const onMac = await todo(mac, "add", "Pack the notes", "From the folder typed in lower case");
+  await todo(mac, "start", onMac);
+  assert.equal(await todo(mac, "list"), listLine(onMac, "doing", "Pack the notes"));
+  const onLinux = await todo(linux, "add", "Check the build", "From the same typed folder");
+  await storedSteps(db, project, [{ id: onMac, project: project.id, folder: typed }, { id: onLinux, project: "", folder: typed }]);
+});
+
+test("On macOS a step joins its project and finds the agent's other steps when the folder differs in a non-ASCII letter's case or its Unicode form; on Linux they stay apart.", unixTodo, async (t) => {
+  const root = await realpath(await temporary(t));
+  const composed = join(root, "Caf\u{e9}"), decomposed = join(root, "cafe\u{301}"), team = join(root, "équipe");
+  for (const dir of [composed, decomposed, team]) await mkdir(dir);
+  const { db, options } = await agentTodo(t, team);
+  const { row: project } = await db.addProject({ name: "Équipe", folder: join(root, "Équipe") });
+  const { todo, mac, linux } = await onMacAndLinux(t, options);
+  const inTeam = await todo(mac, team, "add", "Plan the week", "From the project's folder typed in lower case");
+  const first = await todo(mac, composed, "add", "Pack the notes", "From the composed folder");
+  const second = await todo(mac, decomposed, "add", "Ship the notes", "From the decomposed folder in lower case");
+  await todo(mac, decomposed, "start", first);
+  assert.equal(await todo(mac, decomposed, "list"), [listLine(first, "doing", "Pack the notes"), listLine(second, "next", "Ship the notes")].join("\n"));
+  const onLinux = await todo(linux, decomposed, "add", "Check the build", "On Linux");
+  assert.equal(await todo(linux, decomposed, "list"), listLine(onLinux, "next", "Check the build"));
+  await storedSteps(db, project, [
+    { id: inTeam, project: project.id, folder: team }, { id: first, project: "", folder: composed },
+    { id: second, project: "", folder: composed }, { id: onLinux, project: "", folder: decomposed },
+  ]);
+});
+
+test("kanso-todo and the sidebar give one key: a step from each folder of the shared case table joins the saved project exactly when the sidebar calls the two one place, on macOS and Windows.", unixTodo, async (t) => {
+  const root = await realpath(await temporary(t));
+  const { db, options } = await agentTodo(t, root);
+  const pairs = [];
+  for (const [i, pair] of CASE_PAIRS.entries()) {
+    await mkdir(join(root, String(i), pair.b), { recursive: true });
+    const { row } = await db.addProject({ name: `p${i}`, folder: join(root, String(i), pair.a) });
+    pairs.push({ ...pair, cwd: join(root, String(i), pair.b), project: row.id });
+  }
+  for (const [system, platform] of [["Darwin", "macos"], ["MINGW64_NT-10.0", "windows"]]) {
+    const env = await unameSaying(t, system);
+    const { samePlace } = await load("kanso-spaces/projects.js", ["samePlace"], { exec, window: () => ({ platform }) });
+    for (const pair of pairs) {
+      const id = await commandText(exec("sh", [todoScript, "add", "Plan", "Check the folder"], { ...options, cwd: pair.cwd, env: { ...options.env, ...env } }));
+      const [step] = await db.read(`SELECT project FROM todos WHERE id='${id}';`);
+      const sidebar = samePlace(`:${join(root, "x", pair.a)}`, `:${join(root, "x", pair.b)}`);
+      assert.equal(sidebar, pair[platform], `sidebar ${platform} ${pair.a} ${pair.b}`);
+      assert.equal(step.project === pair.project, sidebar, `script ${platform} ${pair.a} ${pair.b}`);
+    }
+  }
+});
+
+test("A project at / holds every folder: on Linux and macOS list, start and done find its steps, a step added under it joins it, and a deeper project still wins.", unixTodo, async (t) => {
+  const root = await realpath(await temporary(t));
+  const work = join(root, "work"), deep = join(root, "deep");
+  for (const dir of [work, deep]) await mkdir(dir);
+  const { db, options } = await agentTodo(t, work);
+  const { row: top } = await db.addProject({ name: "Root", folder: "/" });
+  const { row: inner } = await db.addProject({ name: "Deep", folder: deep });
+  await db.run(`INSERT INTO todos(id,project,folder,text,created,by) VALUES('rootstep','${top.id}','/','Root plan',1,'${terminalId}');`);
+  const { todo, mac, linux } = await onMacAndLinux(t, options);
+  assert.equal(await todo(linux, work, "list"), listLine("rootstep", "next", "Root plan"));
+  await todo(linux, work, "start", "rootstep");
+  assert.equal(await todo(mac, work, "list"), listLine("rootstep", "doing", "Root plan"));
+  await todo(mac, work, "done", "rootstep");
+  for (const env of [linux, mac]) {
+    const underRoot = await todo(env, work, "add", "Pack the notes", "From a folder only / holds");
+    const underDeep = await todo(env, deep, "add", "Check the build", "From the deeper project");
+    same(await db.read(`SELECT project FROM todos WHERE id IN ('${underRoot}','${underDeep}') ORDER BY id='${underDeep}';`), [{ project: top.id }, { project: inner.id }]);
+  }
 });
 
 test("The agent command shows how to add, start, finish and list steps.", unixTodo, async (t) => {

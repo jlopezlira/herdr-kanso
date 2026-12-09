@@ -1,4 +1,4 @@
-import { localService, serviceOn } from "./platform-host.js";
+import { localService, serviceOn, placeMatch } from "./platform-host.js";
 import { paths } from "./platform-paths.js";
 import { fileApi } from "./platform-files.js";
 import { repositoryApi } from "./platform-repositories.js";
@@ -16,11 +16,24 @@ export const folderName = (path) => path ? paths.basename(trimmed(path)) || "~" 
 export const placeKey = (machine, folder) => `${machine ?? ""}:${trimmed(folder)}`;
 export const keyOfSpace = (w, homeDir) => placeKey(w?.machine, w?.folder || homeDir);
 export const keyOfProject = (p) => placeKey(p.machine, p.folder);
+export const matchKey = (key) => {
+  const text = String(key ?? ""), i = text.indexOf(":");
+  return placeMatch(`${text.slice(0, Math.max(i, 0))}:${trimmed(text.slice(i + 1))}`);
+};
+export const samePlace = (a, b) => matchKey(a) === matchKey(b);
 
 // The projects no open space stands for: each shows as a row of its own, with a way to start an agent in it.
 export function closedProjects(projects, spaces, homeDir) {
-  const open = new Set(spaces.map((w) => keyOfSpace(w, homeDir)));
-  return projects.filter((p) => !open.has(keyOfProject(p)));
+  const open = new Set(spaces.map((w) => matchKey(keyOfSpace(w, homeDir))));
+  return projects.filter((p) => !open.has(matchKey(keyOfProject(p))));
+}
+
+export function sameFolders(projects) {
+  const likelyPerson = (p) => Number(p.added) % 1000 !== 0;
+  return [...Map.groupBy(projects, (p) => matchKey(keyOfProject(p))).values()].filter((rows) => rows.length > 1).map((rows) => {
+    const [keep, ...drop] = rows.toSorted((a, b) => Number(likelyPerson(b)) - Number(likelyPerson(a)) || Number(a.added) - Number(b.added) || String(a.id).localeCompare(String(b.id)));
+    return { keep, drop };
+  });
 }
 
 // Two projects of the same name show their parent folder too.
@@ -36,7 +49,7 @@ export function shownNames(projects) {
 export function startingProjects(spaces, homeDir) {
   const all = spaces.filter((w) => w.folder && trimmed(w.folder) !== trimmed(homeDir))
     .map((w) => ({ name: folderName(w.folder), folder: trimmed(w.folder), machine: w.machine ?? "" }));
-  return all.filter((p, i) => all.findIndex((x) => placeKey(x.machine, x.folder) === placeKey(p.machine, p.folder)) === i);
+  return all.filter((p, i) => all.findIndex((x) => samePlace(placeKey(x.machine, x.folder), placeKey(p.machine, p.folder))) === i);
 }
 
 // git worktree list --porcelain: the first is the main checkout.

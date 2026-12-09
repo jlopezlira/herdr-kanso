@@ -1,5 +1,6 @@
 import { paths } from "./platform-paths.js";
 import { viewerFor } from "./platform-viewer.js";
+import { placeMatch } from "./platform-host.js";
 // Arrangements and Sleep, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
 // Shared source: npm run sync:share copies it, and a test fails when a copy differs.
 import { spaces, panes, shared, setShared, run, home, hc } from "herdr";
@@ -61,6 +62,7 @@ export function spaceBeside(id, list) {
 }
 
 export const projectOf = (space) => `${space?.machine ?? ""}:${space?.folder || home()}`;
+export const sameProject = (a, b) => placeMatch(a) === placeMatch(b);
 export const folderOfKey = (key) => String(key ?? "").slice(String(key ?? "").indexOf(":") + 1);
 const machineOfKey = (key) => { const text = String(key ?? ""); const at = text.indexOf(":"); return at < 0 ? "" : text.slice(0, at); };
 

@@ -1,6 +1,7 @@
 import { exec, window, writeTextFile, home } from "herdr";
 import { platformName, powershell, checked } from "./platform-command.js";
 import { systemApi } from "./platform-system.js";
+import { foldPlace } from "./platform-paths.js";
 
 export const localName = () => platformName(window()?.platform ?? "macos");
 export const localService = (factory) => factory(localName(), exec, writeTextFile);
@@ -11,6 +12,7 @@ export const localSleep = (seconds) => sleepFor(localName(), exec, seconds);
 export const REMOTE_TIMEOUT = 12000;
 class RemoteServices {
   constructor() { this.names = new Map(); }
+  known(on) { return this.names.get(on) ?? null; }
   async get(factory, on) {
     if (!on) return localService(factory);
     const runner = (program, args, options) => exec(program, args, { timeout: REMOTE_TIMEOUT, ...options, on });
@@ -24,6 +26,8 @@ class RemoteServices {
 }
 const remoteServices = new RemoteServices();
 export const serviceOn = (factory, on) => remoteServices.get(factory, on);
+export const platformKnown = (machine) => (machine ? remoteServices.known(machine) : localName());
+export const placeMatch = (place) => foldPlace(place, platformKnown);
 export const homeOn = async (on) => (on ? (await serviceOn(systemApi, on)).userHome() : home());
 export const platformOf = (machine) => (machine ? serviceOn((platform) => platform, machine).catch(() => "linux") : Promise.resolve(localName()));
 const withTimeout = (run, timeout) => (timeout == null ? run : (cmd, args, options = {}) => run(cmd, args, { timeout, ...options }));

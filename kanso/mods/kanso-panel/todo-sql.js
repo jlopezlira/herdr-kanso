@@ -1,20 +1,23 @@
 import { localAddress, q } from "./kdb.js";
+import { foldsCase } from "./platform-paths.js";
+import { platformKnown } from "./platform-host.js";
 
 const LAST = "max(coalesce(done_at, started_at, created))";
 const PLAN = `place, "by", session`;
 
 const stepsOn = (machine, terminals) => {
+  const folder = "rtrim(coalesce(projects.folder, todos.folder), '/')";
   const running = terminals.map((k) => [localAddress(k.address, machine), k.created_ms])
     .filter(([address]) => address != null)
     .map(([address, since]) => `(${q(address)}, ${since == null ? "NULL" : Math.round(since)})`);
   return [
     `WITH running(address, since) AS (VALUES ${["(NULL, NULL)", ...running].join(", ")}),`,
     `steps AS (SELECT todos.*, todos.rowid AS nth, ${machine ? q(machine) : "''"} AS "on",`,
-    `${machine ? q(machine) : "projects.machine"} || ':' || rtrim(projects.folder, '/') AS place,`,
+    `${machine ? q(machine) : "coalesce(projects.machine, '')"} || ':' || ${foldsCase(platformKnown(machine || null)) ? `lower(${folder})` : folder} AS place,`,
     "coalesce(todos.by, '') <> '' AND (running.address IS NULL OR CASE WHEN todos.by_since IS NOT NULL AND running.since IS NOT NULL",
     "THEN todos.by_since <> running.since ELSE todos.created / 1000 < coalesce(running.since, 0) / 1000 END) AS gone",
-    "FROM todos JOIN projects ON projects.id = todos.project LEFT JOIN running ON running.address = todos.by",
-    `WHERE projects.removed IS NULL${machine ? " AND projects.machine = ''" : ""})`,
+    "FROM todos LEFT JOIN projects ON projects.id = todos.project LEFT JOIN running ON running.address = todos.by",
+    `WHERE CASE WHEN projects.id IS NULL THEN todos.project = '' AND coalesce(todos.folder, '') <> '' ELSE projects.removed IS NULL${machine ? " AND projects.machine = ''" : ""} END)`,
   ].join(" ");
 };
 
