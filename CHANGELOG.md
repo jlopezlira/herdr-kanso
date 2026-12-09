@@ -29,6 +29,10 @@ the branch's rules.
 
 - Rest the pointer on a session in the sidebar to read where it stands, when its agent leaves a recap. Where each session stands in kansō settings turns it off.
 
+### Changed
+
+- A long tooltip breaks between words over several lines instead of running off the window.
+
 ## [4.4.1] - 2026-12-08
 
 ### Fixed
