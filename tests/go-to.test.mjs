@@ -83,8 +83,30 @@ test("A helper is its own row under the agent that started it, by its sidebar na
   assert.equal(listed.indexOf("reviewer"), listed.indexOf("api") + 1, listed.join(", "));
   assert.ok(!texts(view.render()).some((text) => text.startsWith("+")), "the helper is also counted as a hint");
   typed("reviewer");
+  const found = names();
+  assert.equal(found.indexOf("reviewer"), found.indexOf("api") + 1, `a found helper is listed without its agent: ${found.join(", ")}`);
   enter();
   same(ran, [["terminal.peek", { terminal: "h1" }]]);
+});
+
+test("A project is a row of its own: Enter or a click on it goes to its space", async () => {
+  const { view, cx, typed, enter, ran } = await goTo();
+  typed("kanso");
+  enter();
+  typed("");
+  const row = nodes(view.render()).find((el) => arg(el, "accessibility_label") === "site");
+  assert.ok(row, "the project on another computer is not a row");
+  arg(row, "on_click")({}, cx);
+  same(ran, [["space.select", { id: "s1" }], ["space.select", { id: "desk/s2" }]]);
+});
+
+test("Agents and terminals sit one step in under their project, and a helper one step deeper under its agent", async () => {
+  const { view } = await goTo();
+  const step = (name) => arg(nodes(view.render()).find((el) => arg(el, "accessibility_label") === name), "pl");
+  const [project, agent, terminal, helper] = ["kanso", "api", "server", "reviewer"].map(step);
+  assert.ok(project < agent, `the agent is not in from its project: ${project}, ${agent}`);
+  assert.equal(terminal, agent);
+  assert.ok(agent < helper, `the helper is not in from its agent: ${agent}, ${helper}`);
 });
 
 test("Go to moves the list only when the person moves the selection or the search, never on a refresh they did not cause", async () => {

@@ -36,6 +36,7 @@ the branch's rules.
 ### Fixed
 
 - Go to (Cmd+P, or Ctrl+Shift+K on Windows and Linux) lists each agent and terminal by the name the sidebar shows, under its project, instead of one row per tab named by the tab's number. Typing that name finds it, and Enter goes to its pane. (#558)
+- In Go to, each project is a row as large as the sidebar's, with its agents and terminals one step in under it and each helper one step further under its agent. Enter or a click on a project goes to that project.
 
 ## [4.4.1] - 2026-12-08
 
