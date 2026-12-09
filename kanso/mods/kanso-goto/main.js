@@ -41,10 +41,10 @@ export default class GoTo extends View {
     return gotoRows({ spaces: spaces(), panes: panes(), terminals: terminals(), nameOf, helperName, helperStatus: subStatus, current: focused()?.terminal ?? null, query: this.query, earlier: this.earlier, machines: this.machines });
   }
 
-  pick(rows, at) {
+  pick(rows, at, reveal = true) {
     const list = pickable(rows);
     this.at = Math.min(Math.max(0, at), Math.max(0, list.length - 1));
-    this.scroll.scroll_to_item(rows.indexOf(list[this.at]));
+    if (reveal) this.scroll.scroll_to_item(rows.indexOf(list[this.at]));
   }
 
   close() {
@@ -88,7 +88,7 @@ export default class GoTo extends View {
     const c = tokens(theme());
     const rows = this.rows();
     const list = pickable(rows);
-    this.pick(rows, this.at ?? startAt(rows, this.query));
+    this.pick(rows, this.at ?? startAt(rows, this.query), this.at === null);
     const lit = list[this.at];
     const lines = rows.map((row) => this.line(row, lit));
     const move = (by) => this.pick(rows, stepped(this.at, by, list.length));

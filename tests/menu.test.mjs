@@ -66,7 +66,8 @@ test("A scroll run shows its rows and scrolls the rest; the keyboard's handle fo
   const handle = { scroll_to_item() {} };
   const { el } = await menuOf([{ scroll: Array.from({ length: 9 }, (_, i) => ({ label: `p${i}` })), rows: 3, handle }]);
   const [run] = el.kids;
-  assert.equal(arg(run, "max_h"), 3 * H.control);
+  assert.equal(arg(run, "h"), 3 * H.control, "a run only as tall as at most its items grows with them, so it never scrolls and its handle cannot bring a row into view");
+  assert.equal(calls(run, "max_h").length, 0);
   assert.equal(calls(run, "overflow_y_scrollbar").length, 1);
   assert.equal(arg(run, "track_scroll"), handle);
   assert.equal(run.kids.length, 9, "every item is in the run");

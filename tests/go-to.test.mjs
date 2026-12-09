@@ -29,9 +29,10 @@ const field = () => {
 const goTo = async () => {
   const ran = [];
   const fields = [];
+  const scrolled = [];
   const { GoTo, tokens } = await load("kanso-goto/main.js", ["GoTo", "tokens"], {
     ...drawingHost(),
-    ScrollHandle: { new: () => ({ scroll_to_item() {} }) },
+    ScrollHandle: { new: () => ({ scroll_to_item: (at) => { scrolled.push(at); } }) },
     InputState: { new: () => { const made = field(); fields.push(made); return made; } },
     spaces: () => PLACE.spaces,
     panes: () => PLACE.panes,
@@ -47,7 +48,8 @@ const goTo = async () => {
   view.init({}, cx);
   const typed = (text) => { fields[0].state.value = text; fields[0].state.on.change({}, cx); };
   const names = () => nodes(view.render()).map((el) => arg(el, "accessibility_label")).filter(Boolean);
-  return { view, cx, ran, typed, names, enter: () => fields[0].state.on.submit({}, cx), tokens };
+  const key = (name) => arg(view.render(), "on_key_down")({ key: name, modifiers: {} }, cx);
+  return { view, cx, ran, scrolled, typed, key, names, enter: () => fields[0].state.on.submit({}, cx), tokens };
 };
 
 test("Go to lists each agent and terminal by the name the sidebar shows, under its project, not by its tab's name", async () => {
@@ -83,6 +85,21 @@ test("A helper is its own row under the agent that started it, by its sidebar na
   typed("reviewer");
   enter();
   same(ran, [["terminal.peek", { terminal: "h1" }]]);
+});
+
+test("Go to moves the list only when the person moves the selection or the search, never on a refresh they did not cause", async () => {
+  const { view, scrolled, typed, key } = await goTo();
+  view.render();
+  const opened = scrolled.length;
+  assert.equal(opened, 1, "opening does not show the row Go to starts on");
+  view.render();
+  PLACE.panes[1].status = "working";
+  try { view.render(); } finally { PLACE.panes[1].status = "idle"; }
+  assert.equal(scrolled.length, opened, "a refresh moved the list back to the selection");
+  key("down");
+  assert.equal(scrolled.length, opened + 1, "the arrow did not show the row it moved to");
+  typed("web");
+  assert.equal(scrolled.length, opened + 2, "a new search did not show its first row");
 });
 
 test("Go to opens on the key Herdr's own Go to uses on macOS, Windows and Linux", () => {
