@@ -20,7 +20,7 @@ import { ThreadLocator, findThreads, sameThread, pidsOf, aliveIn, aliveDue, ALIV
 import { Panel, sameSeen } from "./panel.js";
 import { glowState } from "./glow-state.js";
 import { Store } from "./store.js";
-import { Kdb, kdbOn, restDue, machinesToAsk, worktreeBase, newId } from "./kdb.js";
+import { Kdb, kdbOn, restDue, machinesToAsk, worktreeBase, newId, projectKey as savedKey } from "./kdb.js";
 import { agentSnapshot, agentTargets, observedAgents, targetOf, parseTarget, returnSignature, RETURN_LABEL, AWAY_PIECE, destinationOf, livePlaces } from "./since-left-model.js";
 import { SinceLeft } from "./since-left.js";
 import { REGISTRY, keyOfSpace, keyOfProject, placeKey, samePlace, sameFolders, defaultBranch, closedProjects, shownNames, startingProjects, folderName, addWorktree, worktreesOf, missingFolders, trimmed, sameProjects } from "./projects.js";
@@ -151,7 +151,7 @@ const initialOf = (name) => (name?.[0] ?? "?").toUpperCase();
 // A computer's phase as its row's state: loading is on, and breathes while it turns on.
 const COMPUTER_STATE = { connected: "on", loading: "on", off: "off", unavailable: "unreachable", login: "login" };
 // A project's key: its machine and folder.
-export const projectKey = (w) => `${w?.machine ?? ""}:${w?.folder || home()}`;
+export const projectKey = (w) => savedKey(w, home());
 const arrange = (props) => openOverlay({ mod: "kanso-sleep", kind: "dialog", width: DIALOG.wide, props });
 // A folder as ~/ when it is under home.
 const tilde = (path) => { const base = trimmed(home()); return base && paths.within(path, base) ? `~/${paths.relative(base, path)}` : path; };
@@ -601,6 +601,7 @@ export default class Spaces extends RetryingView {
       this.projectsIn = true;
     }
     await this.publishRegistry(kdb);
+    await kdb.foldKeys();
   }
 
   async publishRegistry(kdb) {

@@ -1,6 +1,7 @@
 import { exec, window, writeTextFile, home } from "herdr";
 import { platformName, powershell, checked } from "./platform-command.js";
 import { systemApi } from "./platform-system.js";
+import { foldPlace } from "./platform-paths.js";
 
 export const localName = () => platformName(window()?.platform ?? "macos");
 export const localService = (factory) => factory(localName(), exec, writeTextFile);
@@ -26,6 +27,7 @@ class RemoteServices {
 const remoteServices = new RemoteServices();
 export const serviceOn = (factory, on) => remoteServices.get(factory, on);
 export const platformKnown = (machine) => (machine ? remoteServices.known(machine) : localName());
+export const placeMatch = (place) => foldPlace(place, platformKnown);
 export const homeOn = async (on) => (on ? (await serviceOn(systemApi, on)).userHome() : home());
 export const platformOf = (machine) => (machine ? serviceOn((platform) => platform, machine).catch(() => "linux") : Promise.resolve(localName()));
 const withTimeout = (run, timeout) => (timeout == null ? run : (cmd, args, options = {}) => run(cmd, args, { timeout, ...options }));

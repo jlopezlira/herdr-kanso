@@ -32,20 +32,49 @@ Show your plan in kansō while you work, without being asked, so the person sees
 RULE
 }
 
-case $(uname -s 2>/dev/null) in Darwin|MINGW*|MSYS*|CYGWIN*) cased() { printf 'lower(%s)' "$1"; } ;; *) cased() { printf '%s' "$1"; } ;; esac
-holds() {
-  h=$(cased "$(q "$here")")
-  f=$(cased "rtrim($1,'/')")
-  printf "(%s=%s OR substr(%s,1,length(%s)+1)=%s||'/')" "$h" "$f" "$h" "$f" "$f"
+us=$(printf '\037')
+case $(uname -s 2>/dev/null) in
+  Darwin) fold='NFC(lc(NFC($path)))' ;;
+  MINGW*|MSYS*|CYGWIN*) fold='lc($path)' ;;
+  *) fold= ;;
+esac
+keyed() {
+  if [ -z "$fold" ]; then sed ''
+  elif perl -MUnicode::Normalize -e 1 2>/dev/null; then perl -CSD -MUnicode::Normalize -ne "chomp; my (\$id, \$path) = split /\x1f/, \$_, 2; print \$id, \"\x1f\", $fold, \"\n\""
+  else awk -F "$us" -v s="$us" '{ print $1 s tolower(substr($0, length($1) + 2)) }'; fi
 }
+key_of() { k=$(printf '%s%s\n' "$us" "$1" | keyed); printf '%s' "${k#*"$us"}"; }
+inside() { [ -n "$2" ] || return 1; case $1 in "$2"|"$2"/*) return 0 ;; esac; return 1; }
 
 find_project() {
-  sql "SELECT id FROM projects WHERE removed IS NULL AND machine='' AND $(holds folder) ORDER BY length(rtrim(folder,'/')) DESC LIMIT 1;" || fail "cannot read $db"
+  rows=$(sql -separator "$us" "SELECT id, rtrim(folder,'/') FROM projects WHERE removed IS NULL AND machine='';") || fail "cannot read $db"
+  here_key=$(key_of "$here")
+  printf '%s\n' "$rows" | keyed | {
+    best= size=0
+    while IFS="$us" read -r id key; do
+      if [ -n "$id" ] && inside "$here_key" "$key" && [ "${#key}" -gt "$size" ]; then best=$id size=${#key}; fi
+    done
+    printf '%s' "$best"
+  }
 }
 
 steps_here() {
   p=$(find_project) || exit 1
-  printf "by=%s AND ((%s<>'' AND project=%s) OR (project='' AND %s))" "$(q "$who")" "$(q "$p")" "$(q "$p")" "$(holds folder)"
+  rows=$(sql -separator "$us" "SELECT id, rtrim(folder,'/') FROM todos WHERE by=$(q "$who") AND project='' AND coalesce(folder,'')<>'';") || fail "cannot read $db"
+  here_key=$(key_of "$here")
+  ids=$(printf '%s\n' "$rows" | keyed | while IFS="$us" read -r id key; do
+    [ -n "$id" ] && inside "$here_key" "$key" && printf '%s,' "$(q "$id")"
+  done)
+  printf "by=%s AND ((%s<>'' AND project=%s) OR id IN (%sNULL))" "$(q "$who")" "$(q "$p")" "$(q "$p")" "$ids"
+}
+
+spelled() {
+  want=$(key_of "$1")
+  rows=$(sql -separator "$us" "SELECT rtrim(folder,'/'), rtrim(folder,'/') FROM todos WHERE project='' AND coalesce(folder,'')<>'' GROUP BY rtrim(folder,'/') ORDER BY min(created);") || fail "cannot read $db"
+  seen=$(printf '%s\n' "$rows" | keyed | while IFS="$us" read -r raw key; do
+    [ -n "$raw" ] && [ "$key" = "$want" ] && { printf '%s' "$raw"; break; }
+  done)
+  printf '%s' "${seen:-$1}"
 }
 
 put() { [ -f "$2" ] || return 1; cat "$2" > "$1"; wrote=$?; rm -f "$2"; return $wrote; }
@@ -162,7 +191,7 @@ case "$1" in
     [ $# -eq 3 ] && [ -n "$text" ] && [ -n "$detail" ] || fail 'usage: kanso-todo add "<step>" "<detail>"'
     columns
     p=$(find_project) || exit 1
-    top=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$here")
+    top=$(spelled "$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$here")")
     id=$(new_id)
     card=$(hc get "$who" 2>/dev/null) || card=
     sql "INSERT INTO todos(id,project,folder,text,detail,created,by,by_since,by_name) SELECT $(q "$id"),$(q "$p"),$(q "$top"),$(q "$text"),$(q "$detail"),$(now),$(q "$who"),CASE WHEN json_valid(c) THEN json_extract(c,'\$.created_ms') END,CASE WHEN json_valid(c) THEN coalesce(nullif(json_extract(c,'\$.labels.\"kanso.shown\"'),''),nullif(json_extract(c,'\$.name'),''),nullif(json_extract(c,'\$.title'),'')) END FROM (SELECT $(q "$card") AS c);" || fail "cannot add the step"

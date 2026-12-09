@@ -119,6 +119,15 @@ test("An arrangement keeps what each pane runs with its flags, without the sessi
   assert.equal(clone(captureTab(undefined, panes.slice(0, 2), recs)).cols.length, 2, "a tab the strip never saw: one column per pane");
 });
 
+test("On macOS arrangements saved in a project's folder written in another case are that project's", async () => {
+  const { listFor } = await load("kanso-arrange/main.js", ["listFor"], { home: () => HOME, window: () => ({ platform: "macos" }) });
+  const mk = (name, saved) => ({ name, saved, per: 1, cols: [{ w: 1, panes: [{ argv: null, cwd: `${HOME}/Équipe` }] }] });
+  const projects = { [`:${HOME}/Équipe`]: [mk("old", 1)], [`:${HOME}/équipe`]: [mk("new", 2)], [`:${HOME}/shop`]: [mk("shop", 3)] };
+  const { mine, others } = clone(listFor(projects, `:${HOME}/ÉQUIPE`));
+  assert.deepEqual(mine.map((a) => [a.name, a.from]), [["old", `:${HOME}/Équipe`], ["new", `:${HOME}/équipe`]], "each keeps the key it was saved under");
+  assert.deepEqual(others.map((a) => a.name), ["shop"]);
+});
+
 test("Arrangements from every project are listed, and one from another project opens in the folder you are in", async () => {
   const { listFor, rebase, originOf } = await load("kanso-arrange/main.js", ["listFor", "rebase", "originOf"], { home: () => HOME });
   const mk = (name, saved, cwd) => ({ name, saved, per: 2, cols: [{ w: 0.5, panes: [{ argv: ["claude", "--model", "opus"], cwd }] }, { w: 0.5, panes: [{ argv: null, cwd: `${cwd}/api` }, { argv: ["grok"], cwd }] }] });

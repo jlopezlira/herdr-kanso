@@ -3,7 +3,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, shared, hc, props, closeOverlay, theme, home } from "herdr";
 import { Store } from "./store.js";
-import { base, tilde, captureTab, describe, summary, projectOf, folderOfKey, openTab } from "./tabkit.js";
+import { base, tilde, captureTab, describe, summary, projectOf, sameProject, folderOfKey, openTab } from "./tabkit.js";
 import { listKey, moveTo } from "./listkeys.js";
 import { tryOr, focusOn } from "./pure.js";
 import { T, G, H, tokens } from "./ui.js";
@@ -17,9 +17,10 @@ const LIST_ROWS = 13;
 
 export function listFor(projects, key) {
   const tag = (k) => (projects?.[k] ?? []).map((a) => ({ ...a, from: k }));
-  const others = Object.keys(projects ?? {}).filter((k) => k !== key).flatMap(tag)
+  const keys = Object.keys(projects ?? {});
+  const others = keys.filter((k) => !sameProject(k, key)).flatMap(tag)
     .toSorted((a, b) => (b.saved ?? 0) - (a.saved ?? 0));
-  return { mine: tag(key), others };
+  return { mine: keys.filter((k) => sameProject(k, key)).flatMap(tag).toSorted((a, b) => (a.saved ?? 0) - (b.saved ?? 0)), others };
 }
 
 export function originOf(a) {
@@ -89,7 +90,7 @@ export default class Arrange extends View {
     const name = this.name.value().trim();
     const entry = { name, ...this.capture, saved: Date.now() };
     const t = this.target;
-    const key = t && t.name === name ? t.project : projectOf(this.space);
+    const key = t && t.name === name ? t.project : this.list?.find((a) => a.name === name)?.from ?? projectOf(this.space);
     cx.spawn(async (cx) => {
       try {
         this.take(await this.store.save(key, entry));
@@ -111,7 +112,7 @@ export default class Arrange extends View {
 
   open(saved, cx) {
     if (this.busy || !this.space) return;
-    const a = saved.from && saved.from !== projectOf(this.space) ? rebase(saved, this.space.folder || home()) : saved;
+    const a = saved.from && !sameProject(saved.from, projectOf(this.space)) ? rebase(saved, this.space.folder || home()) : saved;
     this.busy = "Opening"; this.error = null; cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -171,7 +172,7 @@ export default class Arrange extends View {
     const at = this.order[Math.min(this.at ?? 0, Math.max(0, this.order.length - 1))];
     const arrangement = (a) => {
       const id = `${a.from}:${a.name}`;
-      const from = a.from === projectOf(this.space) ? null : originOf(a);
+      const from = sameProject(a.from, projectOf(this.space)) ? null : originOf(a);
       const n = a.cols.reduce((s, col) => s + col.panes.length, 0);
       const remove = this.armed.verb("Delete", "delete", `rm:${id}`, (cx) => this.remove(a, cx));
       return row(`ar-${id}`, c, {

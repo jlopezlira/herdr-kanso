@@ -1,4 +1,4 @@
-import { folderKey } from "./platform-paths.js";
+import { foldPlace } from "./platform-paths.js";
 
 export const TODO_MS = 4000;
 export const FOLLOW_MS = 300;
@@ -23,7 +23,7 @@ export function plansOf(todos) {
     .map(({ plan }) => plan);
 }
 
-export const placeOf = (machine, folder, platformOf = () => null) => `${machine ?? ""}:${folderKey(String(folder ?? "").replace(/\/+$/, ""), platformOf(machine || null))}`;
+export const placeOf = (machine, folder, platformOf = () => null) => foldPlace(`${machine ?? ""}:${String(folder ?? "").replace(/\/+$/, "")}`, platformOf);
 
 export function withSpaces(projects, spaces, homeDir, platformOf = () => null) {
   const known = new Set(projects.map((p) => placeOf(p.machine, p.folder, platformOf)));

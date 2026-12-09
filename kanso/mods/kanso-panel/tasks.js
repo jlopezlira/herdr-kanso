@@ -13,11 +13,17 @@ import { runTodo, todoOn, tellAgents, toldWords } from "./todo-switch.js";
 import { mapSeries, tryOrAsync } from "./pure.js";
 import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
 import { currentSteps, endedPlans, endedSteps } from "./todo-sql.js";
-import { platformKnown } from "./platform-host.js";
+import { platformKnown, placeMatch } from "./platform-host.js";
 
 
 const placeHere = (machine, folder) => placeOf(machine, folder, platformKnown);
 const withOpenSpaces = (projects) => withSpaces(projects, spaces(), home(), platformKnown);
+const folded = (rows) => rows.map((row) => ({ ...row, place: placeMatch(row.place) }));
+const refolded = (keys) => Object.fromEntries(Object.entries(keys).map(([key, value]) => {
+  const at = key.indexOf("|");
+  return [at < 0 ? key : `${placeMatch(key.slice(0, at))}${key.slice(at)}`, value];
+}));
+const TODO_COLUMNS = "SELECT name FROM pragma_table_info('todos');";
 const NEXT_SHOWN = 3;
 const ROWS_SHOWN = 20;
 const ROWS_LEAST = 5;
@@ -33,10 +39,10 @@ export class Tasks {
   restoreState(state) {
     if (!state || typeof state !== "object") return false;
     const kept = (field) => (state[field] && typeof state[field] === "object" ? state[field] : {});
-    this.folds = kept("folds");
-    this.more = kept("more");
+    this.folds = refolded(kept("folds"));
+    this.more = refolded(kept("more"));
     this.opened = kept("opened");
-    this.ended = kept("ended");
+    this.ended = refolded(kept("ended"));
     return true;
   }
 
@@ -150,7 +156,7 @@ export class Tasks {
   stepsOn(machine) {
     return tryOrAsync(async () => {
       const db = await this.dbOn(machine);
-      const [todos, past] = await Promise.all([currentSteps, endedPlans].map((sql) => db.read(sql(machine, terminals()))));
+      const [todos, past] = await Promise.all([currentSteps, endedPlans].map(async (sql) => folded(await db.read(sql(machine, terminals())))));
       return { todos, past };
     });
   }
@@ -175,7 +181,7 @@ export class Tasks {
   async stepsIn(plans, each) {
     return (await mapSeries(chunked(plans), async ([on, some]) => {
       const db = await this.dbOn(on);
-      const rows = await db.read(endedSteps(on, terminals(), some.map((plan) => plan.id)));
+      const rows = folded(await db.read(endedSteps(on, terminals(), some.map((plan) => plan.id))));
       await each?.(db, rows);
       return rows;
     })).flat();
@@ -397,11 +403,14 @@ export class Tasks {
     const { id } = cleared;
     this.cleared = { ...cleared, undoing: true, failed: false };
     cx.notify();
-    const cols = ["id", "project", "text", "created", "done_at", "by", "detail", "started_at", "by_name", "by_since"];
     const value = (v) => (typeof v === "number" ? String(Math.round(v)) : q(v ?? null));
-    const restore = (s) => `INSERT OR IGNORE INTO todos(${cols.join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`;
+    const restore = (cols) => (s) => `INSERT OR IGNORE INTO todos(${cols.map((k) => `"${k}"`).join(",")}) VALUES(${cols.map((k) => value(s[k])).join(",")});`;
     this.queued(cx, async () => {
-      const ok = await tryOrAsync(() => mapSeries(chunked(this.kept[id]), async ([on, some]) => (await this.dbOn(on)).sql(some.map(restore))));
+      const ok = await tryOrAsync(() => mapSeries(chunked(this.kept[id]), async ([on, some]) => {
+        const db = await this.dbOn(on);
+        const cols = (await db.read(TODO_COLUMNS)).map((c) => c.name);
+        return db.sql(some.map(restore(cols)));
+      }));
       if (ok || this.cleared?.id !== id) this.release(id);
       if (this.cleared?.id === id) this.cleared = ok ? null : { ...cleared, undoing: false, failed: true };
     });

@@ -1,4 +1,4 @@
-import { paths, pathApi, appHomeDir, folderKey } from "./platform-paths.js";
+import { paths, pathApi, appHomeDir } from "./platform-paths.js";
 // Kanso's one database, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
 // Agents are keyed by conversation: a terminal's address is reused.
 // Every change that needs to hold the row says whether it did, so a window that lost it never acts as if it had.
@@ -6,7 +6,7 @@ import { appHome } from "herdr";
 import { mapSeries, parseOr } from "./pure.js";
 import { Database, lostCall } from "./platform-database.js";
 import { sqliteLimit, CALL_MS } from "./platform-sqlite.js";
-import { serviceOn, platformKnown } from "./platform-host.js";
+import { serviceOn, placeMatch } from "./platform-host.js";
 import { systemApi } from "./platform-system.js";
 export { CALL_MS };
 
@@ -25,7 +25,20 @@ const notIn = (col, xs) => (xs.length ? `${col} NOT IN (${xs.map(q).join(",")})`
 export const pruneSinceSql = (now, { cap, keepMs }) => `DELETE FROM since_events WHERE at < ${n(now - keepMs)} OR id NOT IN (SELECT id FROM since_events ORDER BY id DESC LIMIT ${n(cap)});
   DELETE FROM since_observed WHERE at < ${n(now - keepMs)};`;
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-export const projectKey = (w, home = "") => `${w?.machine ?? ""}:${w?.folder || home}`;
+export const projectKey = (w, home = "") => placeMatch(`${w?.machine ?? ""}:${w?.folder || home}`);
+const exactly = (p) => `(id=${q(p.id)} AND folder=${q(p.folder)} AND machine=${q(p.machine)} AND removed IS ${p.removed == null ? "" : "NOT "}NULL)`;
+const unchanged = (rows) => `(SELECT count(*) FROM projects WHERE ${rows.map(exactly).join(" OR ") || "0"})=${rows.length}`;
+const machineAsRead = (machine, rows) => `(SELECT count(*) FROM projects WHERE machine=${q(machine)})=${rows.length} AND ${unchanged(rows)}`;
+const guarded = (check, writes) => ["BEGIN IMMEDIATE;", "CREATE TEMP TABLE IF NOT EXISTS held(ok INTEGER);", "DELETE FROM held;", `INSERT INTO held SELECT ${check};`, ...writes("(SELECT ok FROM held)"), "SELECT ok AS held FROM held;", "COMMIT;"];
+const heldIn = (rows) => rows.some((r) => r.held === 1);
+const ATTEMPTS = 3;
+const keysMoved = (from, to) => [
+  `INSERT INTO panel_state(project,panel,state_json,updated_at) SELECT ${q(to)},panel,state_json,updated_at FROM panel_state WHERE project=${q(from)} ON CONFLICT(project,panel) DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at WHERE excluded.updated_at > panel_state.updated_at;`,
+  `DELETE FROM panel_state WHERE project=${q(from)};`,
+  `INSERT INTO since_focus(project,focused_at,pending_json,dismissed_to) SELECT ${q(to)},focused_at,pending_json,dismissed_to FROM since_focus WHERE project=${q(from)} ON CONFLICT(project) DO UPDATE SET focused_at=excluded.focused_at,pending_json=excluded.pending_json,dismissed_to=MAX(since_focus.dismissed_to,excluded.dismissed_to) WHERE excluded.focused_at > since_focus.focused_at;`,
+  `DELETE FROM since_focus WHERE project=${q(from)};`,
+  `UPDATE since_events SET project=${q(to)} WHERE project=${q(from)};`,
+];
 // The other computer's default app home plus data/kanso. A custom HERDR_APP_HOME there is not followed.
 export const kansoDir = (home, platform) => {
   const api = pathApi(platform === "windows" ? "windows" : "macos");
@@ -184,6 +197,7 @@ export class Kdb extends Database {
     const gone = (await this.sql(`SELECT name FROM sqlite_master WHERE type='table' AND name IN (${GONE_TABLES.map((t) => `'${t}'`).join(",")});`)).map((t) => t.name);
     const changes = [...gone.map((t) => `DROP TABLE ${t};`), ...missing.map(([table, name, type]) => `ALTER TABLE ${table} ADD COLUMN ${name} ${type};`), ...(dropped.length ? statements(DROP_SLEEPS) : []), ...dropped.map((name) => `ALTER TABLE agents DROP COLUMN ${name};`)];
     if (changes.length) await this.sql(["BEGIN IMMEDIATE;", ...changes, "COMMIT;"]);
+    await this.foldWith((text) => this.sql(text));
   }
 
   enqueue(text) {
@@ -319,37 +333,56 @@ export class Kdb extends Database {
     const rows = places.filter((p) => p.folder).map((p) => `INSERT OR IGNORE INTO projects(id,name,folder,machine,added) SELECT ${q(newId())},${q(p.name)},${q(p.folder)},${q(p.machine ?? "")},${n(now)} WHERE ${todo};`);
     return this.run(["BEGIN IMMEDIATE;", ...rows, `INSERT OR IGNORE INTO meta(key,value) VALUES('projects','${n(now)}');`, "COMMIT;"]);
   }
-  async sameFolder(machine, folder) {
-    const key = (path) => folderKey(path, platformKnown(machine || null));
-    return (await this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`)).filter((p) => key(p.folder) === key(folder));
+  async onMachine(machine, folder) {
+    const all = await this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`);
+    const key = (path) => placeMatch(`${machine}:${path}`);
+    return { all, there: all.filter((p) => key(p.folder) === key(folder)) };
   }
   // A place added again comes back (with its name) instead of standing twice; `existed`: it was there already.
-  async addProject({ name, folder, machine = "" }, now = Date.now()) {
-    const there = await this.sameFolder(machine, folder);
+  async addProject({ name, folder, machine = "" }, now = Date.now(), attempt = 1) {
+    const { all, there } = await this.onMachine(machine, folder);
     const was = there.find((p) => p.removed == null) ?? there.find((p) => p.folder === folder) ?? there[0] ?? null;
-    const [row] = await this.run(`INSERT INTO projects(id,name,folder,machine,added) VALUES(${q(newId())},${q(name)},${q(was?.folder ?? folder)},${q(machine)},${n(now)})
-      ON CONFLICT(machine,folder) DO UPDATE SET name=CASE WHEN projects.removed IS NULL THEN projects.name ELSE excluded.name END, removed=NULL RETURNING *;`);
-    return { row, existed: Boolean(was && was.removed == null) };
+    const rows = await this.run(guarded(machineAsRead(machine, all), (ok) => [`INSERT INTO projects(id,name,folder,machine,added) SELECT ${q(newId())},${q(name)},${q(was?.folder ?? folder)},${q(machine)},${n(now)} WHERE ${ok}
+      ON CONFLICT(machine,folder) DO UPDATE SET name=CASE WHEN projects.removed IS NULL THEN projects.name ELSE excluded.name END, removed=NULL RETURNING *;`]));
+    if (heldIn(rows)) return { row: rows.find((r) => r.id != null), existed: Boolean(was && was.removed == null) };
+    if (attempt >= ATTEMPTS) throw new Error("Projects kept changing; add it again.");
+    return this.addProject({ name, folder, machine }, now, attempt + 1);
   }
   removeProject(id, now = Date.now()) { return this.held(`UPDATE projects SET removed=${n(now)} WHERE id=${q(id)} AND removed IS NULL RETURNING id;`); }
   // Throws when another project is already there.
-  async relocateProject(id, folder) {
+  async relocateProject(id, folder, attempt = 1) {
     const taken = new Error("That folder is already a project.");
-    const [moved] = await this.read(`SELECT machine FROM projects WHERE id=${q(id)};`);
-    const there = (await this.sameFolder(moved?.machine ?? "", folder)).filter((p) => p.id !== id);
-    if (there.some((p) => p.removed == null)) throw taken;
+    const [moving] = await this.read(`SELECT * FROM projects WHERE id=${q(id)};`);
+    if (!moving) return;
+    const { all, there } = await this.onMachine(moving.machine, folder);
+    const others = there.filter((p) => p.id !== id);
+    if (others.some((p) => p.removed == null)) throw taken;
     // A project you removed from there does not hold the place.
-    return this.run(`BEGIN IMMEDIATE;${there.map((p) => `DELETE FROM projects WHERE id=${q(p.id)};`).join("")}UPDATE projects SET folder=${q(folder)} WHERE id=${q(id)};COMMIT;`)
-      .catch((e) => { throw /UNIQUE/.test(e.message) ? taken : e; });
+    const rows = await this.run(guarded(machineAsRead(moving.machine, all), (ok) => [
+      ...others.map((p) => `DELETE FROM projects WHERE id=${q(p.id)} AND removed IS NOT NULL AND ${ok};`),
+      `UPDATE projects SET folder=${q(folder)} WHERE id=${q(id)} AND ${ok};`,
+    ])).catch((e) => { throw /UNIQUE/.test(e.message) ? taken : e; });
+    if (heldIn(rows)) return;
+    if (attempt >= ATTEMPTS) throw new Error("Projects kept changing; move it again.");
+    return this.relocateProject(id, folder, attempt + 1);
   }
-  mergeProjects(merges) {
+  async mergeProjects(merges) {
     const into = ({ keep, drop }) => {
-      const ids = drop.map(q).join(",");
-      return [`UPDATE todos SET project=${q(keep)} WHERE project IN (${ids});`, `UPDATE pr_repos SET project_id=${q(keep)} WHERE project_id IN (${ids});`,
-        `UPDATE projects SET agent=coalesce(agent,(SELECT agent FROM projects WHERE id IN (${ids}) AND agent IS NOT NULL ORDER BY added LIMIT 1)) WHERE id=${q(keep)};`,
-        `DELETE FROM projects WHERE id IN (${ids});`];
+      const ids = drop.map((p) => q(p.id)).join(",");
+      return guarded(`${unchanged([keep, ...drop])} AND ${[keep, ...drop].every((p) => p.removed == null) ? 1 : 0}`, (ok) => [
+        `UPDATE todos SET project=${q(keep.id)} WHERE project IN (${ids}) AND ${ok};`, `UPDATE pr_repos SET project_id=${q(keep.id)} WHERE project_id IN (${ids}) AND ${ok};`,
+        `UPDATE projects SET agent=coalesce(agent,(SELECT agent FROM projects WHERE id IN (${ids}) AND agent IS NOT NULL ORDER BY added LIMIT 1)) WHERE id=${q(keep.id)} AND ${ok};`,
+        `DELETE FROM projects WHERE id IN (${ids}) AND ${ok};`]);
     };
-    return this.run(["BEGIN IMMEDIATE;", ...merges.flatMap(into), "COMMIT;"]);
+    const held = await mapSeries(merges, async (merge) => (heldIn(await this.run(into(merge))) ? [merge.keep.id] : []));
+    return held.flat();
+  }
+  foldKeys() { return this.foldWith((text) => this.run(text)); }
+  async foldWith(send) {
+    const keys = await send("SELECT project FROM panel_state UNION SELECT project FROM since_focus UNION SELECT project FROM since_events;");
+    const moves = keys.map((k) => [k.project, placeMatch(k.project)]).filter(([from, to]) => from !== to);
+    if (moves.length) await send(["BEGIN IMMEDIATE;", ...moves.flatMap(([from, to]) => keysMoved(from, to)), "COMMIT;"]);
+    return moves.length;
   }
   setProjectAgent(id, agent) { return this.run(`UPDATE projects SET agent=${q(agent)} WHERE id=${q(id)};`); }
 

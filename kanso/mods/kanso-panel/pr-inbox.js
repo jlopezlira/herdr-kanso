@@ -3,7 +3,7 @@ import { paths } from "./platform-paths.js";
 import { targetOf } from "./since-left-model.js";
 import { SinceStore } from "./since-left-store.js";
 import { checkState, onePerJob, checkSummary } from "./ghchecks.js";
-import { q } from "./kdb.js";
+import { q, projectKey } from "./kdb.js";
 import { matchRemote } from "./pr-providers.js";
 import { fetchDue, isNew, limitLine, parsePullRequest, parseRemotes, projectSignature, publicUrl, repoId, SCAN_MS } from "./pr-remote.js";
 
@@ -150,7 +150,7 @@ async function withPrFacts(db, items, write) {
     const repo = repos.find((row) => repoId(row.provider, row.host, row.owner, row.name) === repoId(row.provider, remote.host, remote.owner, remote.name));
     if (!repo) return [];
     const target = targetOf("pr", remote.url);
-    return [{ source: target, project: `${repo.project_machine ?? ""}:${repo.project_folder}`, value: {
+    return [{ source: target, project: projectKey({ machine: repo.project_machine, folder: repo.project_folder }), value: {
       type: "pr", target, number: remote.number,
       ...(item.state != null ? { state: item.state } : {}),
       ...(item.reviewDecision != null ? { review: item.reviewDecision } : {}),

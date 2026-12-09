@@ -1,5 +1,5 @@
-import { localService, serviceOn, platformKnown } from "./platform-host.js";
-import { paths, folderKey } from "./platform-paths.js";
+import { localService, serviceOn, placeMatch } from "./platform-host.js";
+import { paths } from "./platform-paths.js";
 import { fileApi } from "./platform-files.js";
 import { repositoryApi } from "./platform-repositories.js";
 import { systemApi } from "./platform-system.js";
@@ -17,8 +17,8 @@ export const placeKey = (machine, folder) => `${machine ?? ""}:${trimmed(folder)
 export const keyOfSpace = (w, homeDir) => placeKey(w?.machine, w?.folder || homeDir);
 export const keyOfProject = (p) => placeKey(p.machine, p.folder);
 export const matchKey = (key) => {
-  const text = String(key ?? ""), i = text.indexOf(":"), machine = text.slice(0, i);
-  return `${machine}:${folderKey(trimmed(text.slice(i + 1)), platformKnown(machine || null))}`;
+  const text = String(key ?? ""), i = text.indexOf(":");
+  return placeMatch(`${text.slice(0, Math.max(i, 0))}:${trimmed(text.slice(i + 1))}`);
 };
 export const samePlace = (a, b) => matchKey(a) === matchKey(b);
 
@@ -29,10 +29,10 @@ export function closedProjects(projects, spaces, homeDir) {
 }
 
 export function sameFolders(projects) {
-  const person = (p) => Number(p.added) % 1000 !== 0;
+  const likelyPerson = (p) => Number(p.added) % 1000 !== 0;
   return [...Map.groupBy(projects, (p) => matchKey(keyOfProject(p))).values()].filter((rows) => rows.length > 1).map((rows) => {
-    const [keep, ...drop] = rows.toSorted((a, b) => Number(person(b)) - Number(person(a)) || Number(a.added) - Number(b.added) || String(a.id).localeCompare(String(b.id)));
-    return { keep: keep.id, drop: drop.map((p) => p.id) };
+    const [keep, ...drop] = rows.toSorted((a, b) => Number(likelyPerson(b)) - Number(likelyPerson(a)) || Number(a.added) - Number(b.added) || String(a.id).localeCompare(String(b.id)));
+    return { keep, drop };
   });
 }
 
