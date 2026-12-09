@@ -1,4 +1,4 @@
-import { localService, serviceOn, localName, homeOn, REMOTE_TIMEOUT } from "./platform-host.js";
+import { localService, serviceOn, localName, homeOn, platformKnown, REMOTE_TIMEOUT } from "./platform-host.js";
 import { copiesToViewer, viewerFor } from "./platform-viewer.js";
 import { signInTab, removeKeyTab, kansoKeyed, routeOf } from "./sign-in.js";
 import { preferHome } from "./lan-route.js";
@@ -601,7 +601,11 @@ export default class Spaces extends RetryingView {
       this.projectsIn = true;
     }
     await this.publishRegistry(kdb);
-    await kdb.foldKeys();
+    const known = machines().flatMap((m) => (m.name && platformKnown(m.name) ? [`${m.name}:${platformKnown(m.name)}`] : [])).join(",");
+    if (known !== (this.keysFoldedFor ?? "")) {
+      await kdb.foldKeys();
+      this.keysFoldedFor = known;
+    }
   }
 
   async publishRegistry(kdb) {

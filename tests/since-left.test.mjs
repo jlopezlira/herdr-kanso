@@ -146,7 +146,9 @@ test("PR observations use only known local project mappings and keep check resul
   await recordPrFacts(db, [{ url: pr.url, number: 2, state: "MERGED" }], 3);
   await recordPrFacts(db, [{ ...pr, url: "https://github.com/unknown/r/pull/2" }], 4);
   const rows = await db.read("SELECT project, text FROM since_events ORDER BY id;");
-  assert.deepEqual(clone(rows), ["approved", "checks failed", "merged"].map((word) => ({ project, text: `PR #2 ${word}` })));
+  const { projectKey } = await load("kanso-panel/kdb.js", ["projectKey"]);
+  const key = projectKey({ machine: "", folder: "C:\\work\\kanso" });
+  assert.deepEqual(clone(rows), ["approved", "checks failed", "merged"].map((word) => ({ project: key, text: `PR #2 ${word}` })));
 });
 
 test("the return view expands inline, never focuses a handle, and stays silent while absent", async (t) => {

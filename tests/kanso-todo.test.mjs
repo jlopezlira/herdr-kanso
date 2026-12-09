@@ -109,6 +109,11 @@ const unameSaying = async (t, system) => {
   await chmod(join(bin, "uname"), 0o755);
   return { PATH: `${bin}:${process.env.PATH}` };
 };
+const macAndLinux = (t) => Promise.all(["Darwin", "Linux"].map((system) => unameSaying(t, system)));
+const storedSteps = async (db, project, steps) => {
+  same(await db.projects(), [clone(project)]);
+  same(await db.read("SELECT id, project, folder FROM todos ORDER BY rowid;"), steps);
+};
 
 test("On macOS a step from a saved project's folder typed in another case joins that project, and on Linux it adds no project either.", unixTodo, async (t) => {
   const root = await realpath(await temporary(t));
@@ -117,15 +122,12 @@ test("On macOS a step from a saved project's folder typed in another case joins 
   const { db, options } = await agentTodo(t, typed);
   const { row: project } = await db.addProject({ name: "demo", folder: join(root, "Apps", "demo") });
   const todo = (env, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd: typed, env: { ...options.env, ...env } }));
-  const mac = await unameSaying(t, "Darwin"), linux = await unameSaying(t, "Linux");
+  const [mac, linux] = await macAndLinux(t);
   const onMac = await todo(mac, "add", "Pack the notes", "From the folder typed in lower case");
   await todo(mac, "start", onMac);
   assert.equal(await todo(mac, "list"), listLine(onMac, "doing", "Pack the notes"));
   const onLinux = await todo(linux, "add", "Check the build", "From the same typed folder");
-  same(await db.projects(), [clone(project)]);
-  same(await db.read("SELECT id, project, folder FROM todos ORDER BY rowid;"), [
-    { id: onMac, project: project.id, folder: typed }, { id: onLinux, project: "", folder: typed },
-  ]);
+  await storedSteps(db, project, [{ id: onMac, project: project.id, folder: typed }, { id: onLinux, project: "", folder: typed }]);
 });
 
 test("On macOS a step joins its project and finds the agent's other steps when the folder differs in a non-ASCII letter's case or its Unicode form; on Linux they stay apart.", unixTodo, async (t) => {
@@ -135,7 +137,7 @@ test("On macOS a step joins its project and finds the agent's other steps when t
   const { db, options } = await agentTodo(t, team);
   const { row: project } = await db.addProject({ name: "Équipe", folder: join(root, "Équipe") });
   const todo = (env, cwd, ...args) => commandText(exec("sh", [todoScript, ...args], { ...options, cwd, env: { ...options.env, ...env } }));
-  const mac = await unameSaying(t, "Darwin"), linux = await unameSaying(t, "Linux");
+  const [mac, linux] = await macAndLinux(t);
   const inTeam = await todo(mac, team, "add", "Plan the week", "From the project's folder typed in lower case");
   const first = await todo(mac, composed, "add", "Pack the notes", "From the composed folder");
   const second = await todo(mac, decomposed, "add", "Ship the notes", "From the decomposed folder in lower case");
@@ -143,8 +145,7 @@ test("On macOS a step joins its project and finds the agent's other steps when t
   assert.equal(await todo(mac, decomposed, "list"), [listLine(first, "doing", "Pack the notes"), listLine(second, "next", "Ship the notes")].join("\n"));
   const onLinux = await todo(linux, decomposed, "add", "Check the build", "On Linux");
   assert.equal(await todo(linux, decomposed, "list"), listLine(onLinux, "next", "Check the build"));
-  same(await db.projects(), [clone(project)]);
-  same(await db.read("SELECT id, project, folder FROM todos ORDER BY rowid;"), [
+  await storedSteps(db, project, [
     { id: inTeam, project: project.id, folder: team }, { id: first, project: "", folder: composed },
     { id: second, project: "", folder: composed }, { id: onLinux, project: "", folder: decomposed },
   ]);
