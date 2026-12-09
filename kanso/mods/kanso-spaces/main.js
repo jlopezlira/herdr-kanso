@@ -75,6 +75,7 @@ import { resumeCommand, limitLines, providerLimits, shownNow } from "./limit-men
 import { computerMenuItems } from "./computer-menu.js";
 import { readSync, saveSync } from "./sync-row.js";
 import { createCaffeine, setupArgv, CALL_MS, EVERY_MS, LOW } from "./caffeine-model.js";
+import { recapOf, terminalOf } from "./recap.js";
 import { NEEDS_YOU, EMPTY_NOTICE_MS, waitingSignature, sleepingSignature, sameQueue, waitingQueue, nextWaiting, queueState } from "./needs-you.js";
 import { queueControl, queueList } from "./needs-you-view.js";
 import { Visits, visited, stepped, beside } from "./agent-nav.js";
@@ -997,7 +998,7 @@ export default class Spaces extends RetryingView {
   needsList(t, queue, now) {
     return queueList(t, queue, (row) => {
       const go = (cx) => this.jumpNeeds(row, cx);
-      return { go, selected: this.navMark(`agent:${row.address}`, go) };
+      return { go, selected: this.navMark(`agent:${row.address}`, go), recap: this.recapFor(row) };
     }, (row) => duration(Math.max(0, now - row.at)), this.needsScroll, this.computerActs());
   }
 
@@ -1968,7 +1969,7 @@ export default class Spaces extends RetryingView {
     const row = this.navRow(a, this.rowFor(a));
     const look = asleepLook({ reachable: reachesRow(a), failed: Boolean(row.failure), armed: Boolean(row.armed) });
     const [, line] = asleep({
-      names: [agentLabel(a)], open: true, selected: row.kbd ? 0 : -1, hover: row.hovered ? 0 : -1,
+      names: [agentLabel(a)], recaps: [this.recapFor(a)], open: true, selected: row.kbd ? 0 : -1, hover: row.hovered ? 0 : -1,
       wake: look.wake, failure: look.failure, armed: look.armed,
     });
     const menu = (cx) => { cx.stop_propagation(); row.menu(cx); };
@@ -2573,7 +2574,12 @@ export default class Spaces extends RetryingView {
       step: show ? stepOf(a, this.steps, ctx.now) : null,
       tasks: this.showTasks === false || a.sub ? [] : (this.tasks[a.address] ?? []).map((x) => ({ command: x.command, time: duration(Math.max(0, ctx.now - x.start)) })),
       shared: this.sharedFound?.[a.address] ?? null,
+      recap: this.recapFor(a),
     };
+  }
+
+  recapFor(a) {
+    return recapOf(this.termBy?.get(terminalOf(a))?.labels, this.showRecap);
   }
 
   helpers() {
@@ -3540,6 +3546,7 @@ export default class Spaces extends RetryingView {
     this.showAway = runs("sidebar.away", map);
     this.showTime = shown("sidebar.time", true, map);
     this.showTasks = runs("sidebar.tasks", map);
+    this.showRecap = shown("sidebar.recap", true, map);
     const read = { terms: terminals(), alive: this.alive, strip: shared("strip.state") ?? {}, places: placesOf(sp, ps), now: Date.now() };
     // Each terminal now: a conversation read from another process in it is not this one's.
     this.termBy = new Map(read.terms.map((k) => [k.address, k]));

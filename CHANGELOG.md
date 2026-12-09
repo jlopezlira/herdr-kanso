@@ -25,6 +25,14 @@ the branch's rules.
 
 ## [Unreleased]
 
+### Added
+
+- Rest the pointer on a session in the sidebar to read where it stands, when its agent leaves a recap. Where each session stands in kansō settings turns it off.
+
+### Changed
+
+- A long tooltip breaks between words over several lines instead of running off the window.
+
 ### Fixed
 
 - Go to (Cmd+P, or Ctrl+Shift+K on Windows and Linux) lists each agent and terminal by the name the sidebar shows, under its project, instead of one row per tab named by the tab's number. Typing that name finds it, and Enter goes to its pane. (#558)
