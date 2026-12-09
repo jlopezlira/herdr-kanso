@@ -319,11 +319,11 @@ export class Kdb extends Database {
     const rows = places.filter((p) => p.folder).map((p) => `INSERT OR IGNORE INTO projects(id,name,folder,machine,added) SELECT ${q(newId())},${q(p.name)},${q(p.folder)},${q(p.machine ?? "")},${n(now)} WHERE ${todo};`);
     return this.run(["BEGIN IMMEDIATE;", ...rows, `INSERT OR IGNORE INTO meta(key,value) VALUES('projects','${n(now)}');`, "COMMIT;"]);
   }
-  // A place added again comes back (with its name) instead of standing twice; `existed`: it was there already.
   async sameFolder(machine, folder) {
     const key = (path) => folderKey(path, platformKnown(machine || null));
     return (await this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`)).filter((p) => key(p.folder) === key(folder));
   }
+  // A place added again comes back (with its name) instead of standing twice; `existed`: it was there already.
   async addProject({ name, folder, machine = "" }, now = Date.now()) {
     const there = await this.sameFolder(machine, folder);
     const was = there.find((p) => p.removed == null) ?? there.find((p) => p.folder === folder) ?? there[0] ?? null;
