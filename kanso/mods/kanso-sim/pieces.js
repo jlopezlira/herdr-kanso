@@ -19,6 +19,7 @@ const PANELS = [
 export const PIECES = [
   piece("sidebar.switch", "Projects, Status, Threads", "Sidebar", SHOW, "show", "draw"),
   piece("sidebar.activity", "What each agent is on", "Sidebar", SHOW, "show", "work", "ps"),
+  piece("sidebar.recap", "Where each session stands", "Sidebar", SHOW, "show", "draw"),
   piece("sidebar.time", "Time in its state", "Sidebar", SHOW, "show", "draw"),
   piece("sidebar.tasks", "Commands still running", "Sidebar", SHOW, "show", "work", "ps"),
   piece("sidebar.git", "Branch, ahead, behind", "Sidebar", SHOW, "show", "work", "git"),

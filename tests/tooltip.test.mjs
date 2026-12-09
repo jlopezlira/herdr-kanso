@@ -29,6 +29,17 @@ for (const [state, [props, words]] of Object.entries(STATES)) {
   });
 }
 
+test("A long tooltip breaks between words at the tooltip measure and keeps every word", async () => {
+  const { tooltip } = await kit();
+  const { TIP_MEASURE } = await load("kanso-panel/ui.js", ["TIP_MEASURE"], host("macos"));
+  const label = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+  const lines = tooltip({ label }).split("\n");
+  assert.ok(lines.length > 1);
+  assert.ok(lines.every((line) => line.length <= TIP_MEASURE));
+  assert.equal(lines.join(" "), label);
+  assert.equal(tooltip({ label: "First line\nsecond line" }), "First line\nsecond line");
+});
+
 test("A tooltip's chord is written as this computer writes it", async () => {
   assert.equal((await kit("windows")).tooltip({ label: "Command palette", chord: "cmd-shift-p" }), "Command palette Shift+Win+P");
   assert.equal((await kit("linux")).tooltip({ label: "Agents", chord: "ctrl-alt-s" }), "Agents Ctrl+Alt+S");
