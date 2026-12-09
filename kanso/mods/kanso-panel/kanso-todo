@@ -34,23 +34,26 @@ RULE
 
 us=$(printf '\037')
 case $(uname -s 2>/dev/null) in
-  Darwin) fold='NFC(lc(NFC($path)))' ;;
-  MINGW*|MSYS*|CYGWIN*) fold='lc($path)' ;;
+  Darwin) fold=nfc ;;
+  MINGW*|MSYS*|CYGWIN*) fold=case ;;
   *) fold= ;;
 esac
 keyed() {
   if [ -z "$fold" ]; then sed ''
-  elif perl -MUnicode::Normalize -e 1 2>/dev/null; then perl -CSD -MUnicode::Normalize -ne "chomp; my (\$id, \$path) = split /\x1f/, \$_, 2; print \$id, \"\x1f\", $fold, \"\n\""
+  elif perl -MUnicode::Normalize -e 1 2>/dev/null; then KANSO_FOLD=$fold perl -CSD -MUnicode::Normalize -ne '
+    sub key { join "", map { my $c = $_; join "", map { lc } split //, uc $c } split //, $_[0] }
+    chomp; my ($id, $path) = split /\x1f/, $_, 2; $path //= "";
+    print $id, "\x1f", ($ENV{KANSO_FOLD} eq "nfc" ? NFC(key(NFC($path))) : key($path)), "\n"'
   else awk -F "$us" -v s="$us" '{ print $1 s tolower(substr($0, length($1) + 2)) }'; fi
 }
 key_of() { k=$(printf '%s%s\n' "$us" "$1" | keyed); printf '%s' "${k#*"$us"}"; }
-inside() { [ -n "$2" ] || return 1; case $1 in "$2"|"$2"/*) return 0 ;; esac; return 1; }
+inside() { [ -n "$2" ] || return 0; case $1 in "$2"|"$2"/*) return 0 ;; esac; return 1; }
 
 find_project() {
   rows=$(sql -separator "$us" "SELECT id, rtrim(folder,'/') FROM projects WHERE removed IS NULL AND machine='';") || fail "cannot read $db"
   here_key=$(key_of "$here")
   printf '%s\n' "$rows" | keyed | {
-    best= size=0
+    best= size=-1
     while IFS="$us" read -r id key; do
       if [ -n "$id" ] && inside "$here_key" "$key" && [ "${#key}" -gt "$size" ]; then best=$id size=${#key}; fi
     done

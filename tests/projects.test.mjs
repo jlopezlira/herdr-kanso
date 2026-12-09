@@ -6,6 +6,7 @@ import { mkdir, writeFile, realpath, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { load, clone, temporary, exec, databaseTimer, until, elements, watchPopups, watchLines, failure, context, gitOk, fileExists as exists, gpuiHost, popoverHost, keyboard, texts, calls as calls_ } from "./helpers.mjs";
 import { loadSidebar, mountedState, withParts, recorder } from "./sidebar-fixtures.mjs";
+import { CASE_PAIRS } from "./case-keys.mjs";
 
 const NAMES = ["placeKey", "keyOfSpace", "keyOfProject", "closedProjects", "shownNames", "startingProjects", "parseWorktreeList", "addWorktree", "worktreesOf", "missingFolders", "folderName", "trimmed"];
 const projects = () => load("kanso-spaces/projects.js", NAMES, { exec });
@@ -131,6 +132,45 @@ test("on macOS a folder differs from its project in a non-ASCII letter's case or
     assert.equal(closedProjects(kept, typed, "/Users/me").length, closed, platform);
     const rows = typed.map((w, i) => ({ id: `typed${i}`, name: "x", folder: w.folder, machine: "", added: 1000 }));
     assert.equal(sameFolders([...kept, ...rows]).length, merged, platform);
+  }
+});
+
+test("one case key for every letter: Greek sigma forms, ß and SS, and each pair of the shared table are one project on macOS and Windows as the table says, and two on Linux", async () => {
+  for (const platform of ["macos", "windows", "linux"]) {
+    const { closedProjects, sameFolders, samePlace } = await load("kanso-spaces/projects.js", ["closedProjects", "sameFolders", "samePlace"], { exec, window: () => ({ platform }) });
+    const folded = platform !== "linux";
+    assert.equal(closedProjects([{ id: "upper", machine: "", folder: "/work/ΟΣ", added: 1 }], [{ machine: null, folder: "/work/οσ" }], "/work").length, folded ? 0 : 1, platform);
+    assert.equal(sameFolders([{ id: "upper", machine: "", folder: "/work/ΟΣ", added: 1 }, { id: "lower", machine: "", folder: "/work/οσ", added: 2 }]).length, folded ? 1 : 0, platform);
+    for (const pair of CASE_PAIRS) assert.equal(samePlace(`:/work/${pair.a}`, `:/work/${pair.b}`), folded && pair[platform], `${platform} ${pair.a} ${pair.b}`);
+  }
+});
+
+const unameBin = async (t, system) => {
+  const bin = await temporary(t);
+  await writeFile(join(bin, "uname"), `#!/bin/sh\necho ${system}\n`, { mode: 0o755 });
+  return bin;
+};
+
+test("a computer's database keeps its folder keys by that computer's platform: a Linux one opened from a Mac keeps both spellings and both projects, a Mac one opened from Linux folds them", async (t) => {
+  for (const [system, owner, viewer] of [["Linux", "linux", "macos"], ["Darwin", "macos", "linux"]]) {
+    const { dir, open } = await kdbModule(t, owner);
+    const db = open();
+    await db.run(`INSERT INTO panel_state(project,panel,state_json,updated_at) VALUES(':/work/App','files','{"path":"upper"}',1),(':/work/app','files','{"path":"lower"}',2);
+      INSERT INTO since_focus(project,focused_at) VALUES(':/work/App',1),(':/work/app',2);
+      INSERT INTO since_events(project,target,kind,text,at) VALUES(':/work/App','pr:1','pr','Merged',1);
+      INSERT INTO projects(id,name,folder,machine,added) VALUES('app','App','/work/App','',1);`);
+    const bin = await unameBin(t, system);
+    const there = (program, args, options = {}) => exec(program, args, { ...options, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    const { Kdb } = await load("kanso-spaces/kdb.js", ["Kdb"], { exec: there, appHome: () => join(dir, "viewer"), window: () => ({ platform: viewer }) });
+    const remote = new Kdb(databaseTimer, join(dir, "kanso"), "that-computer");
+    await remote.open();
+    const keys = (table) => db.read(`SELECT DISTINCT project FROM ${table} ORDER BY project;`).then((rows) => clone(rows).map((r) => r.project));
+    const folds = owner === "macos";
+    assert.deepEqual(await keys("panel_state"), folds ? [":/work/app"] : [":/work/App", ":/work/app"], system);
+    assert.deepEqual(await keys("since_focus"), folds ? [":/work/app"] : [":/work/App", ":/work/app"], system);
+    assert.deepEqual(await keys("since_events"), folds ? [":/work/app"] : [":/work/App"], system);
+    assert.equal((await remote.addProject({ name: "app", folder: "/work/app" })).existed, folds, system);
+    assert.equal((await db.read("SELECT count(*) AS n FROM projects;"))[0].n, folds ? 1 : 2, system);
   }
 });
 

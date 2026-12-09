@@ -1,4 +1,4 @@
-import { paths, pathApi, appHomeDir } from "./platform-paths.js";
+import { paths, pathApi, appHomeDir, foldPlace } from "./platform-paths.js";
 // Kanso's one database, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
 // Agents are keyed by conversation: a terminal's address is reused.
 // Every change that needs to hold the row says whether it did, so a window that lost it never acts as if it had.
@@ -6,7 +6,7 @@ import { appHome } from "herdr";
 import { mapSeries, parseOr } from "./pure.js";
 import { Database, lostCall } from "./platform-database.js";
 import { sqliteLimit, CALL_MS } from "./platform-sqlite.js";
-import { serviceOn, placeMatch } from "./platform-host.js";
+import { serviceOn, placeMatch, platformKnown } from "./platform-host.js";
 import { systemApi } from "./platform-system.js";
 export { CALL_MS };
 
@@ -163,6 +163,8 @@ export class Kdb extends Database {
   }
 
   get machine() { return this.on; }
+  async ownPlatform() { return (this.platform ??= await this.call((platform) => platform)); }
+  placeIn(place, own) { return foldPlace(place, (machine) => (machine ? (this.on ? null : platformKnown(machine)) : own)); }
 
   execute(text) { return super.execute(statements(text), { json: true }); }
 
@@ -334,8 +336,8 @@ export class Kdb extends Database {
     return this.run(["BEGIN IMMEDIATE;", ...rows, `INSERT OR IGNORE INTO meta(key,value) VALUES('projects','${n(now)}');`, "COMMIT;"]);
   }
   async onMachine(machine, folder) {
-    const all = await this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`);
-    const key = (path) => placeMatch(`${machine}:${path}`);
+    const [all, own] = await Promise.all([this.read(`SELECT * FROM projects WHERE machine=${q(machine)};`), this.ownPlatform()]);
+    const key = (path) => this.placeIn(`${machine}:${path}`, own);
     return { all, there: all.filter((p) => key(p.folder) === key(folder)) };
   }
   // A place added again comes back (with its name) instead of standing twice; `existed`: it was there already.
@@ -380,7 +382,8 @@ export class Kdb extends Database {
   foldKeys() { return this.foldWith((text) => this.run(text)); }
   async foldWith(send) {
     const keys = await send("SELECT project FROM panel_state UNION SELECT project FROM since_focus UNION SELECT project FROM since_events;");
-    const moves = keys.map((k) => [k.project, placeMatch(k.project)]).filter(([from, to]) => from !== to);
+    const own = await this.ownPlatform();
+    const moves = keys.map((k) => [k.project, this.placeIn(k.project, own)]).filter(([from, to]) => from !== to);
     if (moves.length) await send(["BEGIN IMMEDIATE;", ...moves.flatMap(([from, to]) => keysMoved(from, to)), "COMMIT;"]);
     return moves.length;
   }

@@ -1152,19 +1152,32 @@ test("Clear removes only the viewed earlier plan on its computer, and Undo resto
   assert.equal(texts(planWith(page(), finished.text))[0], finished.by_name);
 });
 
-test("On macOS Tasks shows a project's steps and a loose folder's steps in a space whose folder differs in a non-ASCII letter's case or Unicode form, and keeps saved open lists.", async (t) => {
+const projectAndLoose = async (t, project, looseFolder) => {
   const { db } = await temporaryKdb(t);
-  const team = await saveProject(db, { ...shop, name: "Équipe", folder: "/work/Équipe" });
-  const planned = storedTodo(team.id, { id: "planned", text: "Plan the week" });
-  const loose = storedTodo("loose", { project: "", folder: "/work/Caf\u{e9}", text: "Pack the notes" });
+  const saved = await saveProject(db, { ...shop, ...project });
+  const planned = storedTodo(saved.id, { id: "planned", text: "Plan the week" });
+  const loose = storedTodo("loose", { project: "", folder: looseFolder, text: "Pack the notes" });
   for (const step of [planned, loose]) await writeTodo(db, step);
-  for (const [folder, step] of [["/work/équipe", planned], ["/work/CAFE\u{301}", loose]]) {
+  return { db, planned, loose };
+};
+const shownFrom = async (db, cases) => {
+  for (const [folder, step] of cases) {
     const { page } = await startTasks(db, { spaces: activeSpace({ ...shop, folder }) });
     assert.ok(texts(page()).includes(step.text), folder);
   }
+};
+
+test("On macOS Tasks shows a project's steps and a loose folder's steps in a space whose folder differs in a non-ASCII letter's case or Unicode form, and keeps saved open lists.", async (t) => {
+  const { db, planned, loose } = await projectAndLoose(t, { name: "Équipe", folder: "/work/Équipe" }, "/work/Caf\u{e9}");
+  await shownFrom(db, [["/work/équipe", planned], ["/work/CAFE\u{301}", loose]]);
   const { view } = await startTasks(db, { spaces: activeSpace({ ...shop, folder: "/work/équipe" }) });
   view.restoreState({ ended: { [`:/work/Équipe|earlier`]: true }, folds: {}, more: {} });
   assert.equal(view.ended[`${view.frontPlace()}|earlier`], true);
+});
+
+test("On macOS Tasks shows a project's steps in a space spelled with the other Greek sigma, and a loose folder's steps in a space spelled with SS for ß.", async (t) => {
+  const { db, planned, loose } = await projectAndLoose(t, { name: "ΟΣ", folder: "/work/ΟΣ" }, "/work/Straße");
+  await shownFrom(db, [["/work/οσ", planned], ["/work/ος", planned], ["/work/STRASSE", loose]]);
 });
 
 const clearEarlier = (click) => {

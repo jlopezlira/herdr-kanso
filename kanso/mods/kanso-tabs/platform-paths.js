@@ -43,10 +43,11 @@ export function pathApi(platform = "macos") {
 export const paths = pathApi();
 
 export const foldsCase = (platform) => platform === "macos" || platform === "windows";
+const caseKey = (text) => [...text].map((letter) => [...letter.toUpperCase()].map((part) => part.toLowerCase()).join("")).join("");
 export const folderKey = (folder, platform) => {
   const text = String(folder ?? "");
-  if (platform === "macos") return text.normalize("NFC").toLowerCase().normalize("NFC");
-  return platform === "windows" ? text.toLowerCase() : text;
+  if (platform === "macos") return caseKey(text.normalize("NFC")).normalize("NFC");
+  return platform === "windows" ? caseKey(text) : text;
 };
 export const foldPlace = (place, platformOf) => {
   const text = String(place ?? ""), at = text.indexOf(":"), machine = text.slice(0, Math.max(at, 0));
