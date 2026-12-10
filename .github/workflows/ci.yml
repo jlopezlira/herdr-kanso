@@ -3,16 +3,24 @@ name: CI
 # A push to develop publishes vX.Y.Z-beta.N once all three platforms pass, when
 # what kanso installs changed since the last beta of that version or the newest stable tag.
 # A push to main publishes vX.Y.Z the same way: only after all three platforms pass.
-# Pull requests are not run here: run the checks in CONTRIBUTING.md locally before opening one.
+# A pull request runs the platforms only while it carries the platform-check label: when the label
+# is added and on each later push. It tests the pull request's head and never publishes.
+# Without the label, run the checks in CONTRIBUTING.md locally before opening one.
 on:
   push:
     branches: [main, develop]
+  pull_request:
+    types: [labeled, synchronize]
 
 permissions:
   contents: read
 
 jobs:
   platform:
+    if: >-
+      github.event_name == 'push'
+      || (github.event.action == 'labeled' && github.event.label.name == 'platform-check')
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'platform-check'))
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +35,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with: { ref: "${{ github.event.pull_request.head.sha || github.sha }}", fetch-depth: 0, persist-credentials: false }
       - uses: ./.github/actions/node
         with:
           cache: npm
@@ -35,7 +43,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Pre-PR checks (version, shared files, built files, repeated code)
         env:
-          KANSO_BRANCH: ${{ github.ref_name }}
+          KANSO_BRANCH: ${{ github.base_ref || github.ref_name }}
+          KANSO_BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
         run: npm run pre-pr -- --checks-only
       - name: sqlite3 on Linux
         if: runner.os == 'Linux'
@@ -55,7 +64,7 @@ jobs:
         run: npm test${{ matrix.shard && format(' -- --test-shard={0}', matrix.shard) || '' }}
   test:
     needs: platform
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.platform.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

@@ -4,7 +4,7 @@ import { copiesToViewer } from "./platform-viewer.js";
 import { ADD_WORKTREE } from "./platform-repositories.js";
 import { parseOr } from "./pure.js";
 import { worktreeBase } from "./kdb.js";
-import { keyOfSpace } from "./projects.js";
+import { keyOfSpace, samePlace } from "./projects.js";
 import { clockName, waiterPlan, agentLaunch, localId, slugOf, outcomesOf, NO_RUNS, CLOCK_LABEL } from "./clock-model.js";
 import { armSchedule, stopWaiter } from "./clock.js";
 
@@ -25,7 +25,7 @@ export const placeOfKey = (key) => {
   return { machine: String(key).slice(0, i) || null, folder: String(key).slice(i + 1) };
 };
 
-export const spaceOf = (s, list, homeDir) => list.find((w) => keyOfSpace(w, homeDir) === s.project)?.id ?? `sp${s.id}`;
+export const spaceOf = (s, list, homeDir) => list.find((w) => samePlace(keyOfSpace(w, homeDir), s.project))?.id ?? `sp${s.id}`;
 
 export function clockTodo(list, terms, spacesNow, homeDir) {
   const waiters = new Map((terms ?? []).filter((t) => (!t.state || t.state === "live") && t.labels?.[CLOCK_LABEL] === SCHEDULE_KIND).map((t) => [t.name, t.labels]));

@@ -1,4 +1,5 @@
 import { window, keys } from "herdr";
+import { TIP_MEASURE } from "./ui.js";
 
 export const MAC = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" };
 export const OTHER = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Win", fn: "Fn" };
@@ -32,5 +33,12 @@ export const hintOf = (action, bindings = keys()) => {
   return chord ? glyphs(chord) : null;
 };
 
-export const tipText = ({ label, detail = "", chord = "" }, platform) => [String(label ?? ""), chord ? glyphs(chord, platform) : "", detail ? `· ${detail}` : ""]
-  .filter(Boolean).join(" ");
+const broken = (line, measure) => line.split(" ").reduce((lines, word) => {
+  const joined = lines.length ? `${lines.at(-1)} ${word}` : word;
+  return lines.length && joined.length > measure ? [...lines, word] : [...lines.slice(0, -1), joined];
+}, []).join("\n");
+export const wrapped = (text, measure = TIP_MEASURE) => String(text).split("\n").map((line) => (line.length > measure ? broken(line, measure) : line)).join("\n");
+export const clipped = (text, measure = TIP_MEASURE) => (text.length > measure ? `${text.slice(0, measure - 1)}\u2026` : text);
+
+export const tipText = ({ label, detail = "", chord = "" }, platform) => wrapped([String(label ?? ""), chord ? glyphs(chord, platform) : "", detail ? `· ${detail}` : ""]
+  .filter(Boolean).join(" "));

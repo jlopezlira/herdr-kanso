@@ -23,6 +23,22 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [4.5.0] - 2026-12-09
+
+### Added
+
+- Rest the pointer on a session in the sidebar to read where it stands, when its agent leaves a recap. Where each session stands in kansō settings turns it off.
+
+### Changed
+
+- A long tooltip breaks between words over several lines instead of running off the window.
+
+### Fixed
+
+- Go to (Cmd+P, or Ctrl+Shift+K on Windows and Linux) lists each agent and terminal by the name the sidebar shows, under its project, instead of one row per tab named by the tab's number. Typing that name finds it, and Enter goes to its pane. (#558)
+- In Go to, each project is a row as large as the sidebar's, with its agents and terminals one step in under it and each helper one step further under its agent. Enter or a click on a project goes to that project.
+- An agent's to-do steps no longer add its folder to your projects: the steps show in Tasks for that folder's space without a project. On macOS and Windows, a folder written in another case, accented letters included, is the same project (on macOS also in either Unicode form), and projects that were one folder in two cases become one, keeping their steps, pull requests, agent, panel settings and arrangements. Undo after Clear in Tasks keeps where each step was made. (#562)
+
 ## [4.4.1] - 2026-12-08
 
 ### Fixed

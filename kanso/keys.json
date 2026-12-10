@@ -81,7 +81,8 @@
     "ctrl-shift-b": "kanso-spaces.sidebar",
     "ctrl-shift-,": "kanso-tabs.settings",
     "cmd-shift-s": "kanso-tabs.sim",
-    "cmd-shift-/": "mod.open:kanso-help"
+    "cmd-shift-/": "mod.open:kanso-help",
+    "cmd-p": "mod.open:kanso-goto"
   },
   "mod:kanso-spend": {
     "cmd-r": "kanso-spend.refresh",

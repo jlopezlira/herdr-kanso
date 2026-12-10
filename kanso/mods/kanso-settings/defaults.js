@@ -95,6 +95,7 @@ export const DEFAULT_KEYS = {
       ...onBoth2,
       "cmd-shift-s": "kanso-tabs.sim",
       "cmd-shift-/": "mod.open:kanso-help",
+      "cmd-p": "mod.open:kanso-goto",
     },
     "mod:kanso-spend": {
       "cmd-r": "kanso-spend.refresh",
@@ -190,6 +191,7 @@ export const DEFAULT_KEYS = {
       "ctrl-shift-m": "kanso-tabs.sim",
       "ctrl-shift-/": "mod.open:kanso-help",
       "ctrl-shift-?": "mod.open:kanso-help",
+      "ctrl-shift-k": "mod.open:kanso-goto",
     },
     "mod:kanso-spend": {
       "f5": "kanso-spend.refresh",

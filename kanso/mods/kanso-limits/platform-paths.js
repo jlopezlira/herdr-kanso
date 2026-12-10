@@ -42,6 +42,18 @@ export function pathApi(platform = "macos") {
 
 export const paths = pathApi();
 
+export const foldsCase = (platform) => platform === "macos" || platform === "windows";
+const caseKey = (text) => [...text].map((letter) => [...letter.toUpperCase()].map((part) => part.toLowerCase()).join("")).join("");
+export const folderKey = (folder, platform) => {
+  const text = String(folder ?? "");
+  if (platform === "macos") return caseKey(text.normalize("NFC")).normalize("NFC");
+  return platform === "windows" ? caseKey(text) : text;
+};
+export const foldPlace = (place, platformOf) => {
+  const text = String(place ?? ""), at = text.indexOf(":"), machine = text.slice(0, Math.max(at, 0));
+  return `${machine}:${folderKey(text.slice(at + 1), platformOf(machine || null))}`;
+};
+
 // That computer's own default app home. A custom HERDR_APP_HOME there is not followed.
 export function appHomeDir(platform, home) {
   const api = pathApi(platform === "windows" ? "windows" : "macos");

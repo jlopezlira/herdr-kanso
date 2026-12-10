@@ -62,10 +62,9 @@ const startTasks = async (
 const shopTasks = (db) => startTasks(db, { spaces: activeSpace(shop) });
 
 const storedTodo = (project, extra = {}) => ({ id: project, project, text: TODO_WORDS, created: 1000, ...extra });
-const writeTodo = async (db, step) => {
+const writeTodo = async (db, step, columns = ["id", "project", "text", "created", "by", "detail", "started_at", "done_at", "by_name"]
+  .concat(["by_since", "folder"].filter((key) => step[key] != null))) => {
   const { q } = await load("kanso-panel/kdb.js", ["q"]);
-  const columns = ["id", "project", "text", "created", "by", "detail", "started_at", "done_at", "by_name"]
-    .concat(step.by_since == null ? [] : ["by_since"]);
   const values = columns.map((key) => q(step[key])).join(",");
   await db.run(`INSERT INTO todos(${columns.join(",")}) VALUES(${values});`);
 };
@@ -159,6 +158,27 @@ test("Tasks shows the saved repository's to-do from an unsaved space in a subfol
 
   const { page } = await startTasks(db, { spaces: activeSpace(mobile) });
   assert.ok(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), "The repository's to-do is visible in Mobile");
+});
+
+test("Tasks shows an agent's steps from a folder that is not a project, in that folder's space and in a subfolder's.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  const todo = storedTodo("loose", { project: "", folder: shop.folder });
+  await writeTodo(db, todo);
+  for (const space of [shop, { ...shop, id: "src", folder: `${shop.folder}/src` }]) {
+    const { page } = await startTasks(db, { spaces: activeSpace(space) });
+    assert.ok(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), space.folder);
+  }
+  same(await db.projects(), []);
+});
+
+test("On macOS and Windows Tasks shows a step whose folder differs from the space's only in case, and on Linux it does not.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  const todo = storedTodo("cased", { project: "", folder: shop.folder.toUpperCase() });
+  await writeTodo(db, todo);
+  for (const [platform, shown] of [["macos", true], ["windows", true], ["linux", false]]) {
+    const { page } = await startTasks(db, { spaces: activeSpace(shop), window: () => ({ platform }) });
+    assert.equal(wordsAt(page(), stepId(todo)).includes(TODO_WORDS), shown, platform);
+  }
 });
 
 test("Tasks redraws for the sidebar's active project within 300 ms even when no to-dos change.", async (t) => {
@@ -1132,11 +1152,58 @@ test("Clear removes only the viewed earlier plan on its computer, and Undo resto
   assert.equal(texts(planWith(page(), finished.text))[0], finished.by_name);
 });
 
+const projectAndLoose = async (t, project, looseFolder) => {
+  const { db } = await temporaryKdb(t);
+  const saved = await saveProject(db, { ...shop, ...project });
+  const planned = storedTodo(saved.id, { id: "planned", text: "Plan the week" });
+  const loose = storedTodo("loose", { project: "", folder: looseFolder, text: "Pack the notes" });
+  for (const step of [planned, loose]) await writeTodo(db, step);
+  return { db, planned, loose };
+};
+const shownFrom = async (db, cases) => {
+  for (const [folder, step] of cases) {
+    const { page } = await startTasks(db, { spaces: activeSpace({ ...shop, folder }) });
+    assert.ok(texts(page()).includes(step.text), folder);
+  }
+};
+
+test("On macOS Tasks shows a project's steps and a loose folder's steps in a space whose folder differs in a non-ASCII letter's case or Unicode form, and keeps saved open lists.", async (t) => {
+  const { db, planned, loose } = await projectAndLoose(t, { name: "Équipe", folder: "/work/Équipe" }, "/work/Caf\u{e9}");
+  await shownFrom(db, [["/work/équipe", planned], ["/work/CAFE\u{301}", loose]]);
+  const { view } = await startTasks(db, { spaces: activeSpace({ ...shop, folder: "/work/équipe" }) });
+  view.restoreState({ ended: { [`:/work/Équipe|earlier`]: true }, folds: {}, more: {} });
+  assert.equal(view.ended[`${view.frontPlace()}|earlier`], true);
+});
+
+test("On macOS Tasks shows a project's steps in a space spelled with the other Greek sigma, and a loose folder's steps in a space spelled with SS for ß.", async (t) => {
+  const { db, planned, loose } = await projectAndLoose(t, { name: "ΟΣ", folder: "/work/ΟΣ" }, "/work/Straße");
+  await shownFrom(db, [["/work/οσ", planned], ["/work/ος", planned], ["/work/STRASSE", loose]]);
+});
+
 const clearEarlier = (click) => {
   click(EARLIER);
   click(`${EARLIER}-action`);
 };
 const RESTORE_STEPS = "INSERT OR IGNORE INTO todos";
+
+test("Undo brings back every column of a cleared step, a step with no project and a column added later included.", async (t) => {
+  const { db } = await temporaryKdb(t);
+  await db.run("ALTER TABLE todos ADD COLUMN later TEXT;");
+  const columns = await db.read("SELECT name, type FROM pragma_table_info('todos');");
+  const fixed = { id: "loose", project: "", folder: shop.folder, by: terminalId, created: 1000, started_at: 1100, done_at: 1200 };
+  const step = Object.fromEntries(columns.map(({ name, type }, i) => [name, fixed[name] ?? (type === "INTEGER" ? 900 + i : `${name} ${i}`)]));
+  await writeTodo(db, step, columns.map((c) => c.name));
+  const before = await db.read("SELECT * FROM todos;");
+  assert.ok(Object.values(before[0]).every((value) => value != null), "every column holds a value");
+  const { page, click, drain } = await startTasks(db, { spaces: activeSpace(shop) });
+  clearEarlier(click);
+  await drain();
+  same(await db.read("SELECT * FROM todos;"), []);
+  click("tasks-cleared-action");
+  await drain();
+  assert.equal(JSON.stringify(await db.read("SELECT * FROM todos;")), JSON.stringify(before));
+  assert.ok(control(page(), EARLIER), "the restored plan is in Earlier again");
+});
 
 test("Undo restores earlier steps even when pressed before Clear finishes deleting them.", { timeout: 10000 }, async (t) => {
   const { db, step } = await shopAgentTodo(t, { by_name: "Packer" });

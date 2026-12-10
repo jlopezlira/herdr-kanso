@@ -210,7 +210,8 @@ test("Projects, Status and Threads keep the return digest when Needs you is hidd
   const { SinceLeft } = await loadSinceLeft(ui.host);
   state.spaces = [{ id: "project", active: true, folder: "C:\\work\\project", tabs: [] }];
   const returned = new SinceLeft(null);
-  Object.assign(returned, { project: `:${state.spaces[0].folder}`, rows: [{ id: 7, target: "agent:a", text: "Finished while you were away" }] });
+  const { projectKey } = await load("kanso-spaces/kdb.js", ["projectKey"], ui.host);
+  Object.assign(returned, { project: projectKey(state.spaces[0]), rows: [{ id: 7, target: "agent:a", text: "Finished while you were away" }] });
   drawStub(view, ui, { sinceLeft: returned, returnPlaces: new Map([["agent:a", "a"]]) });
   const drawAs = (mode, open) => {
     Object.assign(view, { view: mode, needsOpen: open });

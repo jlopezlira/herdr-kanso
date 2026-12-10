@@ -155,7 +155,7 @@ const leftOf = (level, depth) => (level === null ? indent(depth) : G.sm + G.lg *
 
 // A row that acts is a Button: Tab reaches it, Enter and Space press it, a screen reader calls it a button; a handle given keeps its focus.
 // One whose keys the caller reads stays plain.
-const rootOf = (id, { onClick, onKey }) => (onClick && !onKey ? Button.new(id).flex() : h_flex().id(id));
+const rootOf = (id, { onClick, onKey, name }) => (onClick && !onKey ? Button.new(id).flex().accessibility_label(String(name)) : h_flex().id(id));
 
 const wire = (el, c, { onClick, onHover, onKey, focusHandle }) => el
   .when(Boolean(onClick), (e) => e.cursor_pointer().on_click((_e, cx) => onClick(cx)))
@@ -176,7 +176,7 @@ const withoutPress = (detail) => [detail ?? []].flat().filter(Boolean).map((part
 export function row(id, c, {
   icon = null, tone = null, letter = null, level = null, open = null, name, detail: told = null, meta = null, chip: count = null, flag = null, mark: status = "none", second = null, heading = false, group = false, title = false,
   depth = 0, selected: picked = false, current = false, dimmed = false, busy = false, pending = false, hover: hovering = false, focus: focusing = false, actions: offered = [], action: offer = null, verbs: said = [], start: leading = [], tools: own = [], keys = [],
-  glint = false, wrap = false, wrapSecond = false, drop = null, wash = null, guides = [], names = false, nameInk = null, lead = null,
+  glint = false, wrap = false, wrapSecond = false, drop = null, wash = null, guides = [], names = false, nameInk = null, lead = null, tip = null,
   onClick: pressed = null, onHover: hovered = null, onKey: keyed = null, focusHandle: kept = null,
 } = {}) {
   const { selected, hover, focus, actions, action, verbs, start, tools, detail, onClick, onHover, onKey, focusHandle } = busy ? { ...INERT, detail: withoutPress(told) }
@@ -202,7 +202,7 @@ export function row(id, c, {
     marked,
   ].filter(Boolean));
   // The ring is a border kept clear at rest, so a focus or a pick never moves the content.
-  return wire(rootOf(id, { onClick, onKey }).relative().min_w(0).mx(-G.sm).items_center().rounded(R.control)
+  return wire(rootOf(id, { onClick, onKey, name }).relative().min_w(0).mx(-G.sm).items_center().rounded(R.control)
     .border_2().border_color(ringOf(c, { selected, focus }))
     .pl(leftOf(level, depth) - G.hair).pr(G.sm - G.hair).text_size(names ? T.card : T.value).text_color(ink)
     .when(under && !two && !title, (el) => el.py(G.sm - G.hair))
@@ -210,6 +210,7 @@ export function row(id, c, {
     .when(Boolean(ground), (el) => el.bg(ground))
     .when(!title && !busy, (el) => el.hover((s) => s.bg(current ? c.selected : c.subtle)).active((s) => s.bg(c.selected)))
     .when(pending, (el) => el.opacity(PENDING))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
     .children([...guidesOf(c, depth, guides), dropOf(c, drop)].filter(Boolean))
     .child(besideOf(lead, under ? v_flex().w_full().min_w(0).gap(two && !names ? G.xs : G.sm).child(first)
       .children([second ? secondOf(c, id, second, names, wrapSecond) : null, verbsOf(id, c, verbs)].filter(Boolean)) : first)), c, { onClick, onHover, onKey, focusHandle });

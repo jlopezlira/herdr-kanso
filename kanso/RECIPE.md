@@ -578,6 +578,12 @@ Left to right, then top to bottom. Sizes are px at zoom 1.
     split right, left and down through the strip, width, right-clicks
     to the program, send back, "Open with…" (when the pane has a folder),
     "Send to an agent…", close.
+  - `kanso-goto`: Go to (Herdr's Go to key, a popup at the top): each agent
+    and terminal by its sidebar name under its project, each helper right
+    under the agent that started it, busy projects first, quiet ones under
+    Earlier, then New tab and New project here and on each connected
+    computer. Typing finds a project, tab or name; Enter focuses the pane or
+    opens a helper as the sidebar does; Ctrl+D closes the row's tab.
   - `kanso-toast`: notifications (root `toast`): one already up isn't shown
     again; the newest 3 stay (shared `kanso.toasts`).
   - `kanso-send`: a dialog (520 wide), `{pane}`: every other agent pane
@@ -682,9 +688,9 @@ Left to right, then top to bottom. Sizes are px at zoom 1.
   `watchFolder`, `readTextFile`, `openOverlay`, `run`, `home`, `appHome`,
   `updates`.
 - **Commands**: `layout.set`, `layout.resize`, `space.*`, `tab.*`, `pane.*`,
-  `app.settings`, `app.palette`, `mod.open` (`picker`, `machine-add`,
+  `app.settings`, `app.palette`, `mod.open` (`kanso-goto`, `machine-add`,
   `open-with`), `terminal.open`.
-- **Shipped overlays used**: `menu`, `new-menu`, `picker`, `machine-add`.
+- **Shipped overlays used**: `menu`, `new-menu`, `machine-add`.
 - **Programs run**: `git` (spaces, Files), `sh` (Files listing),
   `hc` (machines) and, for Open with, `sh`, `open`, `plutil` and `sips`
   (macOS) and the chosen editor. The PR panel runs `gh` and `git` only while

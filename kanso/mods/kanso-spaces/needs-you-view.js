@@ -26,8 +26,8 @@ export function queueControl(t, queue, collapsed, empty, toggle, title = AS_IS.t
     tip: tooltip({ label: spoken, chord: boundChord(NEXT_NEEDS) }) })("needs-you-count", tokens(t), { onClick: toggle }));
 }
 
-const sessionOf = (row, age, selected) => sessionRow({ program: programOf({ program: row.icon && { icon: row.icon, tint: row.tint } }), name: row.name,
-  activity: waitingReason(row), time: age(row), place: row.project, status: row.status, depth: 0, selected, pinnable: false, menu: false });
+const sessionOf = (row, age, { selected, recap }) => sessionRow({ program: programOf({ program: row.icon && { icon: row.icon, tint: row.tint } }), name: row.name,
+  activity: waitingReason(row), time: age(row), place: row.project, status: row.status, depth: 0, selected, recap, pinnable: false, menu: false });
 const stateOf = (queue, c, { title, retry }) => [
   ...(queue.state === "loading" ? [skeletonOf({ shape: "row" })("needs-you-loading", c)] : []),
   ...(queue.unreachable ?? []).map((name) => failureBlock({ text: cantReach([title(name)]), fix: "Refresh" })(`needs-you-unavailable-${name}`, c, { onClick: (cx) => retry(name, cx) })),
@@ -39,8 +39,8 @@ export function queueList(t, queue, rowFor, age, scroll = null, computer = AS_IS
   return sidebarSides(v_flex().id("needs-you-list").flex_1().min_h(0), SIDEBAR.gutter).gap(SIDEBAR.gap).overflow_y_scrollbar()
     .when(Boolean(scroll), (el) => el.track_scroll(scroll))
     .children(queue.rows.map((row) => {
-      const { selected, go } = rowFor(row);
-      return sessionOf(row, age, selected)(`needs-you-${row.address}`, c, { onClick: go });
+      const { go, ...seen } = rowFor(row);
+      return sessionOf(row, age, seen)(`needs-you-${row.address}`, c, { onClick: go });
     }))
     .children(stateOf(queue, c, computer));
 }

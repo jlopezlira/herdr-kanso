@@ -54,6 +54,7 @@ export const LIST_LAYER = new Map([
 ]);
 export const LIST_SHIFT = new Map([["g", { action: "list:last", chord: "shift-g" }]]);
 
+const SEARCH = "Search projects, tabs and agents";
 const WORDS = {
   "kanso-strip.go-left": "Pane to the left", "kanso-strip.go-right": "Pane to the right", "kanso-strip.go-up": "Pane above", "kanso-strip.go-down": "Pane below",
   "kanso-strip.vim-left": "Pane to the left, or the sidebar's list", "kanso-strip.vim-right": "Pane to the right", "kanso-strip.vim-up": "Pane above", "kanso-strip.vim-down": "Pane below",
@@ -70,7 +71,7 @@ const WORDS = {
   "space.new": "New project", "space.next": "Next project", "space.prev": "Previous project",
   "agent.next": "Next agent", "agent.prev": "Previous agent", "app.palette": "Command palette", "app.settings": "Herdr settings",
   "app.quit": "Quit", "app.hide": "Hide Herdr", "app.hide_others": "Hide the other apps", "app.help": "Herdr's help",
-  "mod.open:picker": "Search projects, tabs and agents", "mod.open:open-with": "Open the folder in an editor", "layout.switch": "Switch layout",
+  "mod.open:picker": SEARCH, "mod.open:kanso-goto": SEARCH, "mod.open:open-with": "Open the folder in an editor", "layout.switch": "Switch layout",
   "kanso-panel.save": "Save the file",
   "pane.zoom": "Zoom the pane", "pane.close": "Close the pane", "pane.split": "Split the pane",
   "list:down": "Down the list", "list:up": "Up the list", "list:first": "First row (press g twice)", "list:last": "Last row", "list:open": "Open the row", "list:search": "Search",

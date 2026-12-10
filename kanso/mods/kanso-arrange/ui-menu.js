@@ -74,7 +74,7 @@ export function menuItem(id, { icon = null, picture = null, letter = null, tone 
 }
 
 // A `scroll` run shows `rows` items, the rest scroll inside the menu; `handle`, a ScrollHandle, lets the keyboard bring one into view.
-const run = (id, line, c) => v_flex().id(id).flex_none().max_h(linePx(line)).overflow_y_scrollbar()
+const run = (id, line, c) => v_flex().id(id).flex_none().h(linePx(line)).overflow_y_scrollbar()
   .when(Boolean(line.handle), (el) => el.track_scroll(line.handle))
   .children(drawn(id, line.scroll, c));
 
