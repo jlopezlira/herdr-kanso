@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Changed
+
+- Tasks shows the plan each agent keeps for itself, with each step's state, on this computer and on another computer: Claude Code's task list, Codex's plan and the list of Pi's todo extension. Show agents' plans, in Tasks or in settings, turns on each one's own plan tool in its settings, for agents started after; turning it off removes exactly what it added. kansō no longer adds a to-do rule to your agents' instructions or sends a message to running agents, and removes, once, the rule it added before; if that rule was on, agents' plans are turned on in its place.
+
 ## [4.5.0] - 2026-12-09
 
 ### Added

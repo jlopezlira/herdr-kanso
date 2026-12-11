@@ -223,12 +223,12 @@ test("Updates offers Stable or Early, and Early is the only place that asks for 
   assert.match(drawn(ui), /3\.30\.0-beta\.2/);
 });
 
-test("At start the tab bar brings the agents' to-do rule up to date, except on Windows", async () => {
+test("At start the tab bar removes the agents' to-do rule an older kansō wrote, except on Windows", async () => {
   const calls = [];
   const exec = async (program, args) => { calls.push([program, ...args]); return { code: 0, stdout: "", stderr: "" }; };
   const on = async (platform) => {
     const { Tabs } = await loadTabs({ exec, appHome: () => "/app", window: () => ({ platform }) });
-    await new Tabs().refreshTodoRule();
+    await new Tabs().removeTodoRule();
   };
   await on("macos");
   assert.deepEqual(calls, [["sh", "/app/mods/kanso-panel/kanso-todo", "refresh"]]);

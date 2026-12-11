@@ -697,9 +697,16 @@ Left to right, then top to bottom. Sizes are px at zoom 1.
   shown. Tasks (`tasks.js`, `todo.js`) is the `todos` table of the kanso.db on the computer that holds each
   project (another computer's through `hc`, as the sidebar reads it): the project you are in, then every project
   with a to-do, reread every 4 seconds while shown.
-  Agents write it with `kanso-panel/kanso-todo` (`sh`, `sqlite3`, `git`): add, list, done. Settings, Pieces, Agents keep the to-do
-  runs its install and uninstall, which write the rule to `~/.claude/rules/kanso-todo.md`, a marked block in
-  `~/.pi/agent/APPEND_SYSTEM.md` and a marked top-level `developer_instructions` in `~/.codex/config.toml`, and remove them.
+  While shown, Tasks fills it from the plan each agent's own program keeps: `kanso-panel/kanso-todo plans` (`sh`, `ps`,
+  `find`, `tail`, `grep`, `sqlite3`, `git`) reads, on the computer the agent runs on, Claude Code's `~/.claude/sessions/<pid>.json`
+  and `~/.claude/tasks/<session>/`, the last `update_plan` in the last 2 MB of Codex's newest rollout for the agent's folder, and
+  the `todo` calls in the last 2 MB of Pi's newest session for it; `todo-plans.js` turns that into rows, and an empty list keeps
+  the rows. Settings, Pieces, Show agents' plans in Tasks runs its install and uninstall: install adds `CLAUDE_CODE_ENABLE_TODO_TOOLS`
+  to `env` in `~/.claude/settings.json`, Pi's `examples/extensions/todo.ts` to `extensions` in `~/.pi/agent/settings.json` and a
+  marked `[tools.update_plan]` table to `~/.codex/config.toml`, listing what it added in `data/kanso/plan-tools`; uninstall removes
+  exactly that. Uninstall and the tab bar's first start remove the rule an older kansō wrote to `~/.claude/rules/kanso-todo.md`,
+  `~/.pi/agent/APPEND_SYSTEM.md` and `~/.codex/config.toml`, and that start turns plans on where the rule was on.
+  The agent verbs (add, list, start, done) still write steps for an agent that calls them.
   Caffeine runs `pmset` through `sudo` and `launchctl` (macOS),
   `systemd-run` and `systemd-inhibit` (Linux) or PowerShell (Windows) on the
   computer it is turned on for, reads each computer once when it connects and

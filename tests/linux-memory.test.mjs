@@ -378,7 +378,7 @@ const markdownLabel = {
 };
 
 const markdownSwitch = { id: "markdown-opener", script: "kanso-tabs/markdown-handler.sh" };
-const todoSwitch = { id: "agents-todo", script: "kanso-panel/kanso-todo", find: "Agents keep the to-do" };
+const todoSwitch = { id: "agents-todo", script: "kanso-panel/kanso-todo", find: "Show agents' plans in Tasks" };
 
 const switchSettings = async (t, platform, responses = [], { id, script, find: query } = markdownSwitch, host = {}) => {
   const appHome = "/tmp/kanso settings app";
@@ -446,31 +446,28 @@ for (const [platform, name] of Object.entries({ linux: "Linux", macos: "macOS" }
 
 const hasPieceRows = (page) => Boolean(find(page, (el) => arg(el, "id")?.startsWith("piece-row-")));
 
-test("Turning on the agent to-do rule in Settings tells running agents and shows who was told.", async (t) => {
-  const rule = "Keep your to-do in kansō.";
-  const address = "t1";
+test("Settings turns agents' plans in Tasks on and off, says what it does, and sends no agent anything.", async (t) => {
   const hc = t.mock.fn(async () => success(""));
-  const replies = ["off", "Installed", "on", rule, "Removed", "off"].map((word) => success(word + "\n"));
+  const replies = ["off", "on", "on", "off", "off"].map((word) => success(word + "\n"));
   const settings = await switchSettings(t, "macos", replies, todoSwitch, {
-    agents: () => [{ address, status: "idle" }],
+    agents: () => [{ address: "t1", status: "idle" }],
     hc,
   });
   const page = settings.page();
   const pressed = () => arg(settings.toggle(), "pressed");
-  const note = "Told 1 running agent. New conversations read it when they start.";
+  const note = "Turns on the plan each agent keeps, in its own settings, and shows it in Tasks for agents started after: Claude Code's task list, Codex's plan and the list of Pi's todo extension.";
   assert.ok(texts(page).includes(todoSwitch.find));
+  assert.ok(texts(page).includes(note));
   assert.equal(hasPieceRows(page), false);
   assert.equal(pressed(), false);
 
   await settings.change(true);
   assert.equal(pressed(), true);
-  assert.ok(texts(settings.page()).includes(note));
   await settings.change(false);
   assert.equal(pressed(), false);
-  assert.ok(!texts(settings.page()).includes(note));
-  assert.deepEqual(settings.calls(), settings.expected("status", "install", "status", "rule", "uninstall", "status"));
-  const sends = hc.mock.calls.flatMap(({ arguments: [args] }) => args[0] === "send" ? [args] : []);
-  assert.deepEqual(clone(sends), [["send", address, rule]]);
+  assert.ok(texts(settings.page()).includes(note));
+  assert.deepEqual(settings.calls(), settings.expected("status", "install", "status", "uninstall", "status"));
+  assert.equal(hc.mock.callCount(), 0);
 });
 
 for (const [query, matches, title] of [
