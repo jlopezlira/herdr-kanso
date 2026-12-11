@@ -309,11 +309,12 @@ const showsEveryPlan = async (tasks) => {
   for (const step of [...PLAN_WORDS, ...planProgress]) assert.ok(words.includes(step), step);
 };
 
-test("A Claude Code, a Codex and a Pi agent show their own plan steps and states in Tasks, with no kanso-todo call and no message to them.", unixOnly, async (t) => {
+test("A Claude Code, a Codex and a Pi agent show their own plan steps and states in Tasks, keep it when Claude Code clears its finished list, with no kanso-todo call and no message to them.", unixOnly, async (t) => {
   const { db, dir } = await temporaryKdb(t);
   const HOME = await temporary(t);
   const folder = await temporary(t);
   await keptPlans(HOME, folder);
+  await agentFile(dir, ["data", "kanso", "plan-tools"], "");
   const verbs = [];
   const hc = t.mock.fn(async () => success(""));
   const tasks = await polledTasks(t, db, {
@@ -335,6 +336,10 @@ test("A Claude Code, a Codex and a Pi agent show their own plan steps and states
   const claude = (await agentPlanRows(db)).filter((row) => row.by === "t51").map(({ text, done }) => [text, done]);
   same(claude, [["Claude reads the ticket", 1], ["Claude writes the reader", 1]]);
   assert.ok(texts(tasks.page()).includes("2 of 2 done"));
+  await rm(join(HOME, ".claude", "tasks", CLAUDE_SESSION), { recursive: true });
+  await tasks.poll();
+  same((await agentPlanRows(db)).filter((row) => row.by === "t51").map(({ text, done }) => [text, done]), [["Claude reads the ticket", 1], ["Claude writes the reader", 1]]);
+  assert.ok(texts(tasks.page()).includes("2 of 2 done"));
   assert.deepEqual([...new Set(verbs)], ["status", "plans"]);
   assert.equal(hc.mock.callCount(), 0);
   assert.equal(await claudeRuleLeft(HOME), false);
@@ -344,6 +349,7 @@ test("Agents on light show their own plans in Tasks, read and kept on light.", u
   const { db, remote } = await tasksDatabases(t, { todoExec: realTodo });
   const lightFolder = remoteShop.folder;
   await keptPlans(remote.home, lightFolder);
+  await agentFile(remote.app, ["data", "kanso", "plan-tools"], "");
   const tasks = await polledTasks(t, db, {
     ...remote.host, window: () => ({ platform: "macos" }),
     spaces: activeSpace(remoteShop),
@@ -392,7 +398,7 @@ const remoteTodoHost = async (t, Kdb, machine, {
     }
     return exec(command, args, options);
   };
-  return { db, home, host: { exec: run, window: nativeWindow } };
+  return { db, home, app, host: { exec: run, window: nativeWindow } };
 };
 
 const todoTasks = async (t, host = {}) => {

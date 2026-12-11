@@ -473,7 +473,7 @@ export class Tasks {
     const machine = this.frontMachine(), turn = this.turnOf(machine), agentsOn = this.agentsOn[machine];
     if (!this.scripted(machine)) return listed ? div() : emptyState({ text: "Each agent's plan for this project shows here" })("tasks-none", c);
     const action = turn.busy || agentsOn ? "" : SHOW_PLANS;
-    const text = agentsOn ? "No agent has a plan for this project yet" : "Turn this on and Tasks shows the plan Claude Code, Codex and Pi keep as they work, step by step";
+    const text = agentsOn ? "No agent has a plan for this project yet" : "Turn this on and Claude Code, Codex and Pi keep their plan as they work, and Tasks shows it step by step";
     const control = listed
       ? (action ? row("tasks-switch", c, { name: action, icon: "power", onClick: (cx) => this.turnOn(cx) }) : div())
       : emptyState({ text, action })("tasks-none", c, { onClick: (cx) => this.turnOn(cx) });

@@ -47,22 +47,30 @@ const codexPlan = (entry) => {
   return null;
 };
 
-const todoWritePlan = (entry) => {
-  const content = entry?.message?.content;
-  const use = Array.isArray(content) ? content.findLast((c) => c?.type === "tool_use" && c.name === "TodoWrite") : null;
-  const todos = use?.input?.todos;
-  return Array.isArray(todos) ? todos.flatMap((t, i) => step(i, t?.content, STATES[t?.status] ?? "next")) : null;
+const piCall = (list, call) => {
+  const args = typeof call?.args === "string" ? parsed(call.args) : call?.args;
+  if (call?.name !== "todo" || call.status !== "ok" || !args) return list;
+  const todos = list.todos ?? [];
+  if (args.action === "add" && typeof args.text === "string") return { todos: [...todos, { id: list.next, text: args.text, done: false }], next: list.next + 1 };
+  if (args.action === "toggle") return { ...list, todos: todos.map((t) => (t.id === args.id ? { ...t, done: !t.done } : t)) };
+  if (args.action === "clear") return { todos: [], next: 1 };
+  return { ...list, todos };
 };
 
-const piPlan = (entry) => {
+const piEntry = (list, entry) => {
   const m = entry?.message;
-  if (entry?.type !== "message" || m?.role !== "toolResult" || m.toolName !== "todo" || !Array.isArray(m.details?.todos)) return null;
-  return m.details.todos.flatMap((t) => step(t?.id, t?.text, t?.done ? "done" : "next"));
+  if (entry?.type !== "message" || m?.role !== "toolResult") return list;
+  if (m.toolName === "todo" && Array.isArray(m.details?.todos)) return { todos: m.details.todos, next: Number(m.details.nextId) || m.details.todos.length + 1 };
+  return m.toolName === "codemode" && Array.isArray(m.details?.calls) ? m.details.calls.reduce(piCall, list) : list;
 };
 
-const LINES = { todowrite: todoWritePlan, codex: codexPlan, pi: piPlan };
+const piPlan = (body) => {
+  const { todos } = body.split("\n").map(parsed).reduce(piEntry, { todos: null, next: 1 });
+  return todos ? todos.flatMap((t) => step(t?.id, t?.text, t?.done ? "done" : "next")) : null;
+};
 
-const lastPlan = (body, read) => body.split("\n").map((line) => (line.trim() ? read(parsed(line)) : null)).findLast((plan) => plan) ?? null;
+const lastPlan = (body) => body.split("\n").map((line) => (line.trim() ? codexPlan(parsed(line)) : null)).findLast((plan) => plan) ?? null;
+
 
 const tasksPlan = (body) => body.split("\x1d").slice(1)
   .map((part) => parsed(part.slice(part.indexOf("\n") + 1)))
@@ -70,13 +78,15 @@ const tasksPlan = (body) => body.split("\x1d").slice(1)
   .toSorted((a, b) => Number(a.id) - Number(b.id) || String(a.id).localeCompare(String(b.id)))
   .flatMap((task) => step(task.id, task.subject, STATES[task.status] ?? "next", task.description));
 
+const PLANS = { tasks: tasksPlan, codex: lastPlan, pi: piPlan };
+
 export function readPlans(text) {
   return String(text ?? "").split("\x1e").slice(1).flatMap((record) => {
     const end = record.indexOf("\n");
     const [who, engine, project, folder, session, kind] = record.slice(0, end < 0 ? record.length : end).split("\x1f");
     const body = end < 0 ? "" : record.slice(end + 1);
-    const steps = kind === "tasks" ? tasksPlan(body) : LINES[kind] ? lastPlan(body, LINES[kind]) : null;
-    return who && engine && session && steps ? [{ who, engine, project: project ?? "", folder: folder ?? "", session, steps }] : [];
+    const steps = PLANS[kind]?.(body) ?? null;
+    return who && engine && session && steps?.length ? [{ who, engine, project: project ?? "", folder: folder ?? "", session, steps }] : [];
   });
 }
 

@@ -70,8 +70,10 @@ export class ScriptSwitch {
 }
 
 export const markdownOpener = (cx) => new ScriptSwitch(cx, { id: "markdown-opener", script: ["kanso-tabs", "markdown-handler.sh"], labels: { macos: "Open .md files in kansō", linux: "Open .md and text files in kansō" } });
+const PLANS_NOTE = "Turns on the plan each agent keeps, in its own settings, and shows it in Tasks for agents started after: Claude Code's task list, Codex's plan and the list of Pi's todo extension.";
+
 export const agentsTodo = (cx) => new ScriptSwitch(cx, {
   id: "agents-todo", script: ["kanso-panel", "kanso-todo"],
   labels: { macos: "Show agents' plans in Tasks", linux: "Show agents' plans in Tasks" },
-  note: "Tasks reads the plan Claude Code, Codex and Pi already keep, and changes nothing in them.",
+  note: PLANS_NOTE,
 });

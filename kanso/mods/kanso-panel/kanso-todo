@@ -11,8 +11,14 @@ codex_config=$HOME/.codex/config.toml
 claude_dir=$HOME/.claude
 codex_sessions=$HOME/.codex/sessions
 pi_sessions=${PI_CODING_AGENT_SESSION_DIR:-$HOME/.pi/agent/sessions}
-hidden=$home/data/kanso/plans-hidden
+tools=$home/data/kanso/plan-tools
 cleaned=$home/data/kanso/rules-removed
+claude_settings=$claude_dir/settings.json
+pi_settings=$HOME/.pi/agent/settings.json
+claude_key=CLAUDE_CODE_ENABLE_TODO_TOOLS
+codex_open="# kanso-plans"
+codex_close="# /kanso-plans"
+window=2000000
 
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 sql() { sqlite3 -cmd ".timeout 5000" "$db" "$@"; }
@@ -115,7 +121,7 @@ locked() {
   trap 'rm -f "$lock"' EXIT
   trap 'exit 1' INT TERM
 }
-status() { if [ -f "$hidden" ]; then echo off; else echo on; fi; }
+status() { if [ -f "$tools" ]; then echo on; else echo off; fi; }
 
 unrule() {
   if ours; then rm -f "$claude_rule"; fi
@@ -124,18 +130,167 @@ unrule() {
   drop_top "$codex_config" || fail "kansō could not write $codex_config"
 }
 
-show() { rm -f "$hidden" || fail "kansō could not write $hidden"; echo on; }
+json_ok() {
+  if command -v node >/dev/null 2>&1; then node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$1" 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$1" 2>/dev/null
+  else return 0; fi
+}
+
+toml_ok() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - "$1" <<'PY' 2>/dev/null
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(0)
+with open(sys.argv[1], "rb") as f:
+    tomllib.load(f)
+PY
+}
+
+json_put() {
+  awk -v key="  \"$2\": " -v open="$3" -v shut="$4" -v entry="    $5" '
+    !done && ($0 == key open shut || $0 == key open shut ",") { tail = substr($0, length(key open shut) + 1); print key open; print entry; print "  " shut tail; done = 1; next }
+    !done && $0 == key open { print; if ((getline nxt) > 0) { print (substr(nxt, 1, 3) == "  " shut ? entry : entry ","); print nxt }; done = 1; next }
+    { print }
+    END { exit done ? 0 : 1 }' "$1"
+}
+
+json_key() {
+  awk -v key="  \"$2\": " -v open="$3" -v shut="$4" -v entry="    $5" '
+    NR == 1 && $0 == "{" { print; if ((getline nxt) > 0) { print key open; print entry; print "  " shut (nxt == "}" ? "" : ","); print nxt }; done = 1; next }
+    { print }
+    END { exit done ? 0 : 1 }' "$1"
+}
+
+json_drop() {
+  awk -v entry="    $2" -v key="  \"$3\": " -v open="$4" -v shut="$5" -v made="$6" '
+    function flush() { if (held != "") print held; held = "" }
+    $0 == entry "," { next }
+    $0 == entry { if (held ~ /,$/) { if ((getline nxt) > 0) { if (substr(nxt, 1, 3) == "  " shut) held = substr(held, 1, length(held) - 1); $0 = nxt } else next } else next }
+    held == key open && substr($0, 1, 3) == "  " shut { tail = substr($0, 4); held = ""; if (made == "new") { if (tail == "") drop_comma = 1; next } held = key open shut tail; next }
+    drop_comma && $0 == "}" && held ~ /,$/ { held = substr(held, 1, length(held) - 1) }
+    { flush(); held = $0 }
+    END { flush() }' "$1"
+}
+
+edit_json() {
+  file=$1; shift
+  "$@" > "$file.kanso" || { rm -f "$file.kanso"; return 1; }
+  if [ -n "$(tail -c1 "$file")" ]; then printf '%s' "$(cat "$file.kanso")" > "$file.kanso.end" && mv "$file.kanso.end" "$file.kanso"; fi
+  json_ok "$file.kanso" && put "$file" "$file.kanso" || { rm -f "$file.kanso"; return 1; }
+}
+
+note() { missed="${missed:+$missed; }$1"; }
+
+claude_on() {
+  [ -d "$claude_dir" ] || return 0
+  if [ ! -f "$claude_settings" ]; then
+    printf '{\n  "env": {\n    "%s": "1"\n  }\n}\n' "$claude_key" > "$claude_settings" && echo "claude file" >> "$tools.new"
+    return 0
+  fi
+  grep -q "\"$claude_key\"" "$claude_settings" && return 0
+  entry="\"$claude_key\": \"1\""
+  if grep -q '^  "env": ' "$claude_settings"; then made=key; how=json_put; else made=new; how=json_key; fi
+  if edit_json "$claude_settings" "$how" "$claude_settings" env "{" "}" "$entry"; then echo "claude $made" >> "$tools.new"
+  else note "add $claude_key=1 to env in $claude_settings yourself"; fi
+}
+
+pi_todo() {
+  for bin in "$(command -v pi 2>/dev/null)" "$HOME"/.local/share/mise/installs/pi/*/pi/pi; do
+    [ -n "$bin" ] && [ -e "$bin" ] || continue
+    while [ -L "$bin" ]; do link=$(readlink "$bin"); case $link in /*) bin=$link ;; *) bin=$(dirname "$bin")/$link ;; esac; done
+    real=$(cd "$(dirname "$bin")" 2>/dev/null && pwd -P) || continue
+    for dir in "$real" "$real/.." "$real/../lib/node_modules/@earendil-works/pi-coding-agent"; do
+      [ -f "$dir/examples/extensions/todo.ts" ] && { printf '%s' "$(cd "$dir" && pwd -P)/examples/extensions/todo.ts"; return 0; }
+    done
+  done
+  return 1
+}
+
+pi_on() {
+  [ -d "$HOME/.pi/agent" ] || return 0
+  todo=$(pi_todo) || { note "Pi's todo extension was not found"; return 0; }
+  if [ ! -f "$pi_settings" ]; then
+    printf '{\n  "extensions": [\n    "%s"\n  ]\n}\n' "$todo" > "$pi_settings" && echo "pi file $todo" >> "$tools.new"
+    return 0
+  fi
+  grep -q '/examples/extensions/todo\.ts"' "$pi_settings" && return 0
+  if grep -q '^  "extensions": ' "$pi_settings"; then made=key; how=json_put; else made=new; how=json_key; fi
+  if edit_json "$pi_settings" "$how" "$pi_settings" extensions "[" "]" "\"$todo\""; then echo "pi $made $todo" >> "$tools.new"
+  else note "add $todo to extensions in $pi_settings yourself"; fi
+}
+
+end_line_of() { [ -s "$1" ] && [ -n "$(tail -c1 "$1")" ] && echo; true; }
+
+codex_on() {
+  [ -f "$codex_config" ] || return 0
+  grep -q 'update_plan' "$codex_config" && return 0
+  { cat "$codex_config"; end_line_of "$codex_config"; printf '%s\n[tools.update_plan]\nenabled = true\n%s\n' "$codex_open" "$codex_close"; } > "$codex_config.kanso"
+  if toml_ok "$codex_config.kanso" && put "$codex_config" "$codex_config.kanso"; then echo "codex block" >> "$tools.new"
+  else rm -f "$codex_config.kanso"; note "add [tools.update_plan] enabled = true to $codex_config yourself"; fi
+}
+
+codex_off() {
+  [ -f "$codex_config" ] || return 0
+  awk -v open="$codex_open" -v shut="$codex_close" '
+    { line[NR] = $0 }
+    END { for (i = 1; i <= NR; i++) { if (line[i] == open && line[i + 1] == "[tools.update_plan]" && line[i + 2] == "enabled = true" && line[i + 3] == shut) { i += 3; continue } print line[i] } }' "$codex_config" > "$codex_config.kanso" && put "$codex_config" "$codex_config.kanso"
+}
+
+tools_off() {
+  [ -f "$tools" ] || return 0
+  while read -r agent made path; do
+    case $agent in
+      claude)
+        if [ "$made" = file ]; then [ "$(cat "$claude_settings" 2>/dev/null)" = "$(printf '{\n  "env": {\n    "%s": "1"\n  }\n}' "$claude_key")" ] && rm -f "$claude_settings"
+        elif [ -f "$claude_settings" ]; then edit_json "$claude_settings" json_drop "$claude_settings" "\"$claude_key\": \"1\"" env "{" "}" "$made"; fi ;;
+      pi)
+        if [ "$made" = file ]; then [ "$(cat "$pi_settings" 2>/dev/null)" = "$(printf '{\n  "extensions": [\n    "%s"\n  ]\n}' "$path")" ] && rm -f "$pi_settings"
+        elif [ -f "$pi_settings" ]; then edit_json "$pi_settings" json_drop "$pi_settings" "\"$path\"" extensions "[" "]" "$made"; fi ;;
+      codex) codex_off ;;
+    esac
+  done < "$tools"
+  rm -f "$tools"
+}
+
+show() {
+  [ -f "$tools" ] && { echo on; return 0; }
+  mkdir -p "$(dirname "$tools")" || fail "kansō could not write $tools"
+  missed=
+  : > "$tools.new"
+  claude_on; pi_on; codex_on
+  mv "$tools.new" "$tools" || fail "kansō could not write $tools"
+  [ -z "$missed" ] || fail "$missed"
+  echo on
+}
 
 hide() {
   unrule
-  mkdir -p "$(dirname "$hidden")" && : > "$hidden" || fail "kansō could not write $hidden"
+  tools_off
   echo off
 }
 
+pi_current() {
+  [ -f "$tools" ] && [ -f "$pi_settings" ] || return 0
+  awk '$1 == "pi" && $2 != "file" { sub(/^pi [a-z]+ /, ""); print }' "$tools" | while IFS= read -r old; do
+    [ -f "$old" ] && continue
+    todo=$(pi_todo) || continue
+    edit_json "$pi_settings" awk -v old="    \"$old\"" -v new="    \"$todo\"" '$0 == old { $0 = new } $0 == old "," { $0 = new "," } { print }' "$pi_settings" || continue
+    awk -v old="$old" -v new="$todo" '$1 == "pi" && substr($0, length($1 " " $2 " ") + 1) == old { $0 = $1 " " $2 " " new } { print }' "$tools" > "$tools.kanso" && put "$tools" "$tools.kanso"
+  done
+}
+
 refresh() {
+  pi_current
   [ -f "$cleaned" ] && return 0
+  had=
+  if ours || has_block "$pi_append" || top_block "$codex_config"; then had=old; fi
   unrule >/dev/null 2>&1 || return 0
   mkdir -p "$(dirname "$cleaned")" && : > "$cleaned"
+  [ -n "$had" ] && show >/dev/null 2>&1
+  return 0
 }
 
 family() {
@@ -146,6 +301,8 @@ family() {
       print out }'
 }
 
+last_lines() { tail -n 5; }
+
 header() { printf '\036%s\037%s\037%s\037%s\037%s\037%s\n' "$who" "$engine" "$project" "$folder" "$1" "$2"; }
 
 claude_plan() {
@@ -154,14 +311,8 @@ claude_plan() {
     [ -f "$f" ] || continue
     sid=$(sed -n 's/.*"sessionId" *: *"\([A-Za-z0-9-]*\)".*/\1/p' "$f" | head -n 1)
     [ -n "$sid" ] || continue
-    set -- "$claude_dir/tasks/$sid"/*.json
-    if [ -f "$1" ]; then
-      header "$sid" tasks
-      for t in "$@"; do printf '\035%s\n' "$(basename "$t")"; cat "$t"; echo; done
-    else
-      header "$sid" todowrite
-      grep -h '"name":"TodoWrite"' "$claude_dir/projects"/*/"$sid.jsonl" 2>/dev/null | tail -n 3
-    fi
+    header "$sid" tasks
+    for t in "$claude_dir/tasks/$sid"/*.json; do [ -f "$t" ] && { printf '\035%s\n' "$(basename "$t")"; cat "$t"; echo; }; done
     return 0
   done
 }
@@ -184,7 +335,7 @@ engine_plan() {
   [ -n "$f" ] || return 0
   s=$(basename "$f" .jsonl)
   header "$s" "$engine"
-  grep -E "$3" "$f" | tail -n 5
+  tail -c "$window" "$f" | grep -E "$3" | "$4"
 }
 
 plan_of() {
@@ -196,8 +347,8 @@ plan_of() {
   project=$(find_project) || project=
   case $engine in
     claude) case $pid in ''|*[!0-9]*) ;; *) claude_plan "$pid" ;; esac ;;
-    codex) engine_plan "$codex_sessions" 'rollout-*.jsonl' 'update_plan|plan_update' ;;
-    pi) engine_plan "$pi_sessions" '*.jsonl' '"toolName":"todo"' ;;
+    codex) engine_plan "$codex_sessions" 'rollout-*.jsonl' 'update_plan|plan_update' last_lines ;;
+    pi) engine_plan "$pi_sessions" '*.jsonl' '"name":"todo"|"toolName":"todo"' cat ;;
   esac
 }
 
@@ -241,7 +392,7 @@ case "$1" in
   steps) echo "add start done list" ;;
   refresh) locked || exit 0; refresh; exit 0 ;;
   status) status ;;
-  install) show ;;
+  install) locked || fail "another kansō is changing the agents' settings; try again"; show ;;
   uninstall) locked || fail "another kansō is changing the agents' settings; try again"; hide ;;
   *) fail 'usage: kanso-todo add "<step>" "<detail>" | start <id> | done <id> | list | plans' ;;
 esac

@@ -455,7 +455,7 @@ test("Settings turns agents' plans in Tasks on and off, says what it does, and s
   });
   const page = settings.page();
   const pressed = () => arg(settings.toggle(), "pressed");
-  const note = "Tasks reads the plan Claude Code, Codex and Pi already keep, and changes nothing in them.";
+  const note = "Turns on the plan each agent keeps, in its own settings, and shows it in Tasks for agents started after: Claude Code's task list, Codex's plan and the list of Pi's todo extension.";
   assert.ok(texts(page).includes(todoSwitch.find));
   assert.ok(texts(page).includes(note));
   assert.equal(hasPieceRows(page), false);

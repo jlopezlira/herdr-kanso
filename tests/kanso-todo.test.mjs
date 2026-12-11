@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clone, exec, fileExists, git, load, same, stdoutOf, temporary } from "./helpers.mjs";
@@ -350,49 +350,120 @@ for (const [verb, args, exit] of [["list", [], 0], ["done", ["nonexistent"], 1]]
 const OLD_RULE = "## To-do in kansō\nShow your plan in kansō while you work: `sh '/app/mods/kanso-panel/kanso-todo' add \"<step>\" \"<detail>\"`.";
 const CODEX_TABLE = '[profiles.work]\nmodel = "work-model"\n';
 const OWN_PI = "Keep my own Pi instructions.\n";
+const CODEX_PLAN = "# kanso-plans\n[tools.update_plan]\nenabled = true\n# /kanso-plans\n";
 const oldRules = {
   claude: `<!-- kanso-todo -->\n${OLD_RULE}\n`,
   pi: `${OWN_PI}# kanso-todo\n${OLD_RULE}\n# /kanso-todo\n`,
   codex: `# kanso-todo\ndeveloper_instructions = '''\n${OLD_RULE}\n'''\n# /kanso-todo\n${CODEX_TABLE}`,
 };
+const CLAUDE_SETTINGS = '{\n  "model": "opus",\n  "env": {\n    "DISABLE_TELEMETRY": "1"\n  },\n  "hooks": {\n    "Stop": [\n      {\n        "env": {}\n      }\n    ]\n  }\n}';
+const PI_SETTINGS = '{\n  "defaultModel": "grok",\n  "extensions": [],\n  "theme": "dark"\n}\n';
+
+const codexPlanOn = async (text, home) => (await text(join(home, ".codex", "config.toml"))).endsWith(CODEX_PLAN);
 
 const agentSettings = async (t, seeded = oldRules) => {
   const command = await agentTodo(t);
+  const { HOME } = command;
   const files = {
-    claude: join(command.HOME, ".claude", "rules", "kanso-todo.md"),
-    pi: join(command.HOME, ".pi", "agent", "APPEND_SYSTEM.md"),
-    codex: join(command.HOME, ".codex", "config.toml"),
+    claude: join(HOME, ".claude", "rules", "kanso-todo.md"),
+    pi: join(HOME, ".pi", "agent", "APPEND_SYSTEM.md"),
+    codex: join(HOME, ".codex", "config.toml"),
   };
+  const settings = { claude: join(HOME, ".claude", "settings.json"), pi: join(HOME, ".pi", "agent", "settings.json") };
+  const piTodo = await agentFile(HOME, ["pi-1.9.0", "examples", "extensions", "todo.ts"], "export default () => {};\n");
+  await agentFile(HOME, ["pi-1.9.0", "pi"], "#!/bin/sh\n");
+  await chmod(join(HOME, "pi-1.9.0", "pi"), 0o755);
+  command.options.env.PATH = `${join(HOME, "pi-1.9.0")}${delimiter}${process.env.PATH}`;
   const seed = (texts) => Promise.all(Object.entries(texts).map(async ([agent, text]) => {
     await mkdir(dirname(files[agent]), { recursive: true });
     await writeFile(files[agent], text);
   }));
   await seed(seeded);
-  const read = () => Promise.all(Object.values(files).map(async (path) => (await fileExists(path) ? readFile(path, "utf8") : null)));
-  return { ...command, files, seed, read };
+  const text = async (path) => (await fileExists(path) ? readFile(path, "utf8") : null);
+  const read = () => Promise.all(Object.values(files).map(text));
+  return { ...command, files, settings, piTodo: await realpath(piTodo), seed, read, text };
 };
 
-test("Starting kansō removes, once, the to-do rule an older kansō wrote for Claude Code, Codex and Pi, and keeps my own text.", unixTodo, async (t) => {
+test("Starting kansō removes, once, the to-do rule an older kansō wrote for Claude Code, Codex and Pi, keeps my own text, and turns on agents' plans in its place.", unixTodo, async (t) => {
   const { run, seed, read } = await agentSettings(t);
   await run("refresh");
-  assert.deepEqual(await read(), [null, OWN_PI, CODEX_TABLE]);
-  assert.equal(await run("status"), "on", "Agents' plans still show");
+  assert.deepEqual(await read(), [null, OWN_PI, CODEX_TABLE + CODEX_PLAN]);
+  assert.equal(await run("status"), "on", "The rule that was on becomes agents' plans");
 
   await seed(oldRules);
   await run("refresh");
   assert.deepEqual(await read(), [oldRules.claude, oldRules.pi, oldRules.codex], "The rule is removed once, not at every start");
 });
 
-test("Turning agents' plans off removes an older rule, and turning them on writes nothing into any agent's settings.", unixTodo, async (t) => {
-  const { run, read, HOME } = await agentSettings(t);
-  assert.equal(await run("uninstall"), "off");
+test("Starting kansō with no older rule leaves agents' plans off and every agent's settings alone.", unixTodo, async (t) => {
+  const { run, read } = await agentSettings(t, { pi: OWN_PI, codex: CODEX_TABLE });
+  await run("refresh");
   assert.equal(await run("status"), "off");
   assert.deepEqual(await read(), [null, OWN_PI, CODEX_TABLE]);
+});
 
+test("Turning agents' plans on adds each agent's own plan tool to its settings, and turning them off removes exactly that and the old rule.", unixTodo, async (t) => {
+  const { run, read, text, settings, piTodo, HOME } = await agentSettings(t);
+  await writeFile(settings.claude, CLAUDE_SETTINGS);
+  assert.equal(await claudeRuleLeft(HOME), true);
+  await writeFile(settings.pi, PI_SETTINGS);
+  assert.equal(await run("status"), "off");
   assert.equal(await run("install"), "on");
   assert.equal(await run("status"), "on");
+  const claude = JSON.parse(await text(settings.claude));
+  same(claude.env, { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1", DISABLE_TELEMETRY: "1" });
+  same(claude.hooks, { Stop: [{ env: {} }] });
+  same(JSON.parse(await text(settings.pi)).extensions, [piTodo]);
+  assert.ok(await codexPlanOn(text, HOME));
+  assert.equal(await run("install"), "on");
+
+  assert.equal(await run("uninstall"), "off");
+  assert.deepEqual(await Promise.all([text(settings.claude), text(settings.pi)]), [CLAUDE_SETTINGS, PI_SETTINGS]);
   assert.deepEqual(await read(), [null, OWN_PI, CODEX_TABLE]);
-  assert.equal(await claudeRuleLeft(HOME), false);
+});
+
+test("Turning agents' plans on adds the settings key or file each agent lacks, leaves a plan tool I turned on myself, and off restores every file.", unixTodo, async (t) => {
+  const { run, text, settings, piTodo, HOME } = await agentSettings(t, {});
+  const codex = join(HOME, ".codex", "config.toml");
+  const mine = { claude: '{\n  "model": "opus"\n}\n', codex: '[tools.update_plan]\nenabled = false\n' };
+  await agentFile(HOME, [".claude", "settings.json"], mine.claude);
+  await agentFile(HOME, [".codex", "config.toml"], mine.codex);
+  await mkdir(join(HOME, ".pi", "agent"), { recursive: true });
+  await run("install");
+  same(JSON.parse(await text(settings.claude)), { env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" }, model: "opus" });
+  same(JSON.parse(await text(settings.pi)), { extensions: [piTodo] });
+  assert.equal(await text(codex), mine.codex, "My own Codex plan setting stays as I left it");
+  await run("uninstall");
+  assert.deepEqual([await text(settings.claude), await text(settings.pi), await text(codex)], [mine.claude, null, mine.codex]);
+});
+
+test("Turning agents' plans on says which agent it could not change, and still changes the others.", unixTodo, async (t) => {
+  const { result, text, settings, HOME, options } = await agentSettings(t, { codex: CODEX_TABLE });
+  await rm(join(HOME, "pi-1.9.0"), { recursive: true });
+  options.env.PATH = await restrictedPath(t, ["awk", "basename", "cat", "dirname", "grep", "head", "mkdir", "mv", "readlink", "rm", "sed", "sh", "tail"]);
+  const odd = '{"env": {"A": "1"}}';
+  await agentFile(HOME, [".claude", "settings.json"], odd);
+  await mkdir(join(HOME, ".pi", "agent"), { recursive: true });
+  const ran = await result("install");
+  assert.equal(ran.code, 1);
+  assert.match(ran.stderr, /add CLAUDE_CODE_ENABLE_TODO_TOOLS=1 to env in .*settings\.json yourself/);
+  assert.match(ran.stderr, /Pi's todo extension was not found/);
+  assert.equal(await text(settings.claude), odd);
+  assert.ok(await codexPlanOn(text, HOME));
+});
+
+test("After Pi updates, starting kansō points Pi's settings at the todo extension of the new version.", unixTodo, async (t) => {
+  const { run, text, settings, piTodo, HOME, options } = await agentSettings(t, {});
+  await mkdir(dirname(settings.pi), { recursive: true });
+  await writeFile(settings.pi, PI_SETTINGS);
+  await run("install");
+  await rename(join(HOME, "pi-1.9.0"), join(HOME, "pi-1.10.0"));
+  const env = { PATH: `${join(HOME, "pi-1.10.0")}${delimiter}${process.env.PATH}` };
+  const moved = await realpath(join(HOME, "pi-1.10.0", "examples", "extensions", "todo.ts"));
+  assert.notEqual(moved, piTodo);
+  const refreshed = await exec("sh", [todoScript, "refresh"], { ...options, env: { ...options.env, ...env } });
+  assert.equal(refreshed.code, 0, refreshed.stderr);
+  same(JSON.parse(await text(settings.pi)).extensions, [moved]);
 });
 
 test("Removing the old rule leaves text that only looks like it: Codex notes, a marker pair with no rule, Pi notes without the heading or the closing marker, and my unmarked Claude rule.", unixTodo, async (t) => {
@@ -418,7 +489,7 @@ const planFiles = async (t) => {
 };
 const stepsOf = (plan) => plan.steps.map(({ text, state, detail }) => [text, state, detail]);
 
-test("plans reads a Claude Code agent's task list through its terminal's process, and its TodoWrite list without one.", unixTodo, async (t) => {
+test("plans reads a Claude Code agent's task list through its terminal's process.", unixTodo, async (t) => {
   const { put, plans, folder, since } = await planFiles(t);
   const session = "11111111-2222-3333-4444-555555555555";
   await put([".claude", "sessions", `${PLAN_PID}.json`], JSON.stringify({ pid: Number(PLAN_PID), sessionId: session, cwd: folder }));
@@ -429,20 +500,10 @@ test("plans reads a Claude Code agent's task list through its terminal's process
   same(rest, []);
   same({ who: plan.who, engine: plan.engine, session: plan.session, folder: plan.folder }, { who: "t42", engine: "claude", session, folder });
   same(stepsOf(plan), [["Read the ticket", "done", "Every link it names"], ["Write the reader", "doing", "One script"], ["Open the PR", "next", null]]);
-
-  const other = "66666666-7777-8888-9999-000000000000";
-  await put([".claude", "sessions", `${PLAN_PID}.json`], JSON.stringify({ pid: Number(PLAN_PID), sessionId: other }));
-  const todos = [{ content: "Check the logs", status: "completed" }, { content: "Fix the cause", status: "in_progress" }];
-  await put([".claude", "projects", "-work-shop", `${other}.jsonl`], jsonLines(
-    { type: "assistant", message: { content: [{ type: "tool_use", name: "TodoWrite", input: { todos: [{ content: "Old", status: "pending" }] } }] } },
-    { type: "assistant", message: { content: [{ type: "tool_use", name: "TodoWrite", input: { todos } }] } },
-    { type: "user", message: { content: "The TodoWrite list is fine" } },
-  ));
-  same(stepsOf((await plans("claude", "t42", PLAN_PID, since, folder))[0]), [["Check the logs", "done", null], ["Fix the cause", "doing", null]]);
   same(await plans("claude", "t42", "4242422", since, folder), [], "Another process has no plan");
 });
 
-test("plans reads the newest Codex rollout of the agent's folder, from update_plan as a tool and inside a script, and skips a helper's rollout.", unixTodo, async (t) => {
+test("plans reads the newest Codex rollout of the agent's folder, from update_plan as a tool and inside a script, skips a helper's rollout, and reads only the end of a long one.", unixTodo, async (t) => {
   const { put, plans, folder, since } = await planFiles(t);
   const meta = (extra = {}) => ({ type: "session_meta", payload: { id: "a", cwd: folder, source: "cli", ...extra } });
   const call = (plan) => ({ type: "response_item", payload: { type: "function_call", name: "update_plan", arguments: JSON.stringify({ plan }) } });
@@ -456,28 +517,35 @@ test("plans reads the newest Codex rollout of the agent's folder, from update_pl
     '  {"status":"pending","step":"Report the cause"}',
     "]}); text(p);",
   ].join("\n");
-  await put([...day, "rollout-2026-12-11T10-05-00-newer.jsonl"], jsonLines(
-    meta(), call([{ step: "First draft", status: "pending" }]),
-    codexScript(script),
-  ));
+  const newer = await put([...day, "rollout-2026-12-11T10-05-00-newer.jsonl"], jsonLines(meta(), call([{ step: "First draft", status: "pending" }]), codexScript(script)));
   await put([...day, "rollout-2026-12-11T10-06-00-helper.jsonl"], jsonLines(meta({ source: { subagent: { other: "guardian" } } }), call([{ step: "Helper", status: "pending" }])));
   await put([...day, "rollout-2026-12-11T10-07-00-elsewhere.jsonl"], jsonLines(meta({ cwd: `${folder}/other` }), call([{ step: "Elsewhere", status: "pending" }])));
 
   const [plan] = await plans("codex", "t43", "", since, folder);
   same({ session: plan.session, engine: plan.engine }, { session: "rollout-2026-12-11T10-05-00-newer", engine: "codex" });
   same(stepsOf(plan), [["Read the skill", "done", null], ["Inspect the 'core' file", "doing", null], ["Report the cause", "next", null]]);
+
+  const filler = jsonLines({ type: "event_msg", payload: { type: "token_count", note: "x".repeat(1000) } }).repeat(2100);
+  await writeFile(newer, (await readFile(newer, "utf8")) + filler);
+  same(await plans("codex", "t43", "", since, folder), [], "A plan older than the last two megabytes is not read");
 });
 
-test("plans reads a Pi agent's todo list from its newest session in the agent's folder.", unixTodo, async (t) => {
+test("plans reads a Pi agent's todo list from its newest session in the agent's folder, also when Pi calls the tool from code mode.", unixTodo, async (t) => {
   const { put, plans, folder, since } = await planFiles(t);
   const todo = (todos) => ({ type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "toggle", todos, nextId: todos.length + 1 } } });
-  await put([".pi", "agent", "sessions", "--work--", "2026-12-11T10-00-00-000Z_01.jsonl"], jsonLines(
-    { type: "session", version: 3, id: "01", cwd: folder },
+  const codemode = (...calls) => ({ type: "message", message: { role: "toolResult", toolName: "codemode", details: { calls: calls.map(([args, status = "ok"], i) => ({ id: `c${i}`, name: "todo", args: JSON.stringify(args), status })) } } });
+  const session = (...entries) => put([".pi", "agent", "sessions", "--work--", "2026-12-11T10-00-00-000Z_01.jsonl"], jsonLines({ type: "session", version: 3, id: "01", cwd: folder }, ...entries));
+  await session(
     todo([{ id: 1, text: "Sketch", done: false }]),
     todo([{ id: 1, text: "Sketch", done: true }, { id: 2, text: "Build", done: false }]),
-  ));
-  const [plan] = await plans("pi", "t44", "", since, folder);
-  same(stepsOf(plan), [["Sketch", "done", null], ["Build", "next", null]]);
+  );
+  same(stepsOf((await plans("pi", "t44", "", since, folder))[0]), [["Sketch", "done", null], ["Build", "next", null]]);
+
+  await session(
+    codemode([{ action: "add", text: "Old" }], [{ action: "clear" }], [{ action: "add", text: "Read the folder" }], [{ action: "add", text: "Write a summary" }], [{ action: "list" }]),
+    codemode([{ action: "toggle", id: 1 }], [{ action: "add", text: "Refused" }, "error"]),
+  );
+  same(stepsOf((await plans("pi", "t44", "", since, folder))[0]), [["Read the folder", "done", null], ["Write a summary", "next", null]]);
 });
 
 test("plans explains its usage when an agent is missing a field.", unixTodo, async (t) => {
