@@ -1,20 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   all, arg, calls, databaseTimer, drawingHost, exec, failure, find, KIT_NIGHT, load,
   nativePlatform, nativeWindow, one, same, success, svgsOf, temporary, texts, timedContext,
 } from "./helpers.mjs";
 import { temporaryKdb } from "./mod-fixtures.mjs";
+import { agentFile, claudeRuleLeft, codexScript, jsonLines } from "./agent-plans.mjs";
 
+const REAL_TODO = fileURLToPath(new URL("../kanso/mods/kanso-panel/kanso-todo", import.meta.url));
+const unixOnly = { skip: process.platform === "win32" && "The agents' plans are read with POSIX sh" };
 const shop = { id: "shop", name: "Shop", folder: "/work/shop", machine: null };
 const acme = { id: "acme", name: "Acme", folder: "/work/acme", machine: null };
 const remoteShop = { ...shop, machine: "light" };
 const remoteShopWithSlash = { ...remoteShop, folder: `${remoteShop.folder}/` };
-const TURN_ON = "Turn on for my agents";
-const TELL = "Tell running agents";
-const TOLD_ONE = "Told 1 running agent. New conversations read it when they start.";
+const TURN_ON = "Show agents' plans";
 const TODO_APP_HOME = "/app";
 const TODO_SCRIPT = `${TODO_APP_HOME}/mods/kanso-panel/kanso-todo`;
 const TODO_WORDS = "Pack the release notes";
@@ -42,7 +45,7 @@ const startTasks = async (
     home: () => "/Users/jj",
     appHome: () => TODO_APP_HOME,
     exec: (program, args, options) => program === "sh" && args[0] === TODO_SCRIPT
-      ? todoExec(args[1])
+      ? todoExec(args[1], args.slice(2))
       : hostExec?.(program, args, options) ?? Promise.resolve(failure("Unexpected command")),
     ...host,
   });
@@ -75,7 +78,6 @@ const interceptSql = (t, db, intercept) => {
   t.mock.method(db, "sql", (statement) => intercept(String(statement), (next = statement) => sql(next)));
 };
 const stepId = ({ id }) => `tasks-step-${id}`;
-const sentTo = (hc) => hc.mock.calls.map(({ arguments: [argv] }) => argv).filter(([verb]) => verb === "send");
 const followWithin = (every, cx) => {
   for (const { arguments: [ms, tick] } of every.mock.calls) if (ms <= FOLLOW_MS) tick(cx);
 };
@@ -239,148 +241,125 @@ test("Open spaces count once per project, preferring saved projects and skipping
   ]);
 });
 
-test("Empty Tasks installs the rule before telling running agents, even if the switch is already on.", async (t) => {
-  let installed = false;
-  const rule = "Keep the project to-do up to date.";
-  const todoExec = t.mock.fn(async (verb) => {
-    if (verb === "rule") return success(rule + "\n");
-    if (verb === "install") installed = true;
-    return success(installed ? "on\n" : "off\n");
-  });
-  const local = "t1";
-  const refused = "t2";
-  const hc = t.mock.fn(async ([verb, address]) =>
-    verb === "send" && address === refused ? failure("Agent disconnected") : success(""));
-  const agents = () => [
-    { address: local, status: "working" },
-    { address: refused, status: "idle" },
-    { address: "t3", status: "blocked" },
-    { address: "light/t4", status: "working" },
-  ];
-  const { page, click, drain } = await todoTasks(t, { todoExec, agents, hc });
+const NO_PLAN = "No agent has a plan for this project yet";
+const noPlanShown = (panel) => {
+  assert.deepEqual(wordsAt(panel, "tasks-none-action"), []);
+  assert.ok(wordsAt(panel, "tasks-none").includes(NO_PLAN));
+};
+const pressShow = async ({ page, click, drain }) => {
   const action = "tasks-none-action";
-  for (const label of [TURN_ON, TELL]) {
-    assert.deepEqual(wordsAt(page(), action), [label]);
-    click(action);
-    await drain();
-    const note = "Told 1 of 2 running agents. 1 could not be reached."
-      + " 1 is waiting on its own question; answer, then tell agents again. New conversations read it when they start.";
-    assert.ok(texts(page()).includes(note));
-  }
-  assert.deepEqual(todoVerbs(todoExec), [
-    "status", "steps", "install", "status", "rule", "steps", "install", "status", "rule",
-  ]);
-  same(sentTo(hc), [local, refused, local, refused].map((address) => ["send", address, rule]));
+  assert.deepEqual(wordsAt(page(), action), [TURN_ON]);
+  click(action);
+  await drain();
+};
+
+test("Empty Tasks turns on agents' plans with one press, then offers nothing more to press and sends no agent anything.", async (t) => {
+  let on = false;
+  const todoExec = t.mock.fn(async (verb) => {
+    if (verb === "install") on = true;
+    return success(verb === "plans" ? "" : on ? "on\n" : "off\n");
+  });
+  const hc = t.mock.fn(async () => success(""));
+  const { page, click, drain } = await todoTasks(t, { todoExec, hc, agents: () => [{ address: terminalId, status: "working" }] });
+  await pressShow({ page, click, drain });
+  noPlanShown(page());
+  assert.deepEqual(todoVerbs(todoExec), ["status", "plans", "install", "status"]);
+  assert.equal(hc.mock.callCount(), 0);
 });
 
-test("Tasks shows what could not be installed alongside the note about who was told.", async (t) => {
-  const skipped = "Codex already has developer instructions.";
-  const replies = [success("off\n"), success("add start done list\n"), failure(skipped), success("on\n"), success("Keep your to-do up to date.")].values();
-  const { page, click, drain } = await todoTasks(t, {
-    todoExec: async () => replies.next().value,
-    agents: () => [{ address: terminalId, status: "working" }],
-    hc: async () => success(""),
-  });
-
+test("Tasks shows why agents' plans could not be turned on and keeps the button.", async (t) => {
+  const refused = "kansō could not write the plans setting";
+  const todoExec = async (verb) => (verb === "install" ? failure(refused) : success(verb === "plans" ? "" : "off\n"));
+  const { page, click, drain } = await todoTasks(t, { todoExec });
   click("tasks-none-action");
   await drain();
-  const panel = page();
-  const words = texts(panel).join("\n");
-  assert.ok(words.includes(TOLD_ONE), "Tasks still confirms that a running agent was told");
-  assert.ok(words.includes(skipped), "Tasks shows the install warning even when the switch is on");
-  assert.deepEqual(wordsAt(panel, "tasks-none-action"), [TELL]);
+  assert.ok(wordsAt(page(), "tasks-turned").includes(refused));
+  assert.deepEqual(wordsAt(page(), "tasks-none-action"), [TURN_ON]);
 });
 
-const tryTodoInstallWithConflict = async (t) => {
-  const warning = "Codex already has developer instructions.";
-  const rule = "Keep the project to-do up to date.";
-  const todoExec = async (verb) => {
-    if (verb === "install") return failure(warning);
-    return success(verb === "rule" ? rule : "off");
-  };
+const AGENT_PID = 4242431;
+const CLAUDE_SESSION = "11111111-2222-3333-4444-555555555555";
+const claudeTask = (HOME, id, subject, status) =>
+  agentFile(HOME, [".claude", "tasks", CLAUDE_SESSION, `${id}.json`], JSON.stringify({ id, subject, description: `Why: ${subject}`, status }, null, 2));
+const keptPlans = async (HOME, folder) => {
+  await agentFile(HOME, [".claude", "sessions", `${AGENT_PID}.json`], JSON.stringify({ pid: AGENT_PID, sessionId: CLAUDE_SESSION, cwd: folder }));
+  await claudeTask(HOME, "1", "Claude reads the ticket", "completed");
+  await claudeTask(HOME, "2", "Claude writes the reader", "in_progress");
+  await claudeTask(HOME, "3", "Claude opens the PR", "pending");
+  const script = 'await tools.update_plan({plan:[{step:"Codex checks the logs",status:"completed"},{step:"Codex fixes the cause",status:"in_progress"}]});';
+  await agentFile(HOME, [".codex", "sessions", "2026", "12", "11", "rollout-2026-12-11T10-00-00-01a.jsonl"], jsonLines(
+    { type: "session_meta", payload: { id: "01a", cwd: folder, source: "cli" } },
+    codexScript(script),
+  ));
+  await agentFile(HOME, [".pi", "agent", "sessions", "--work--", "2026-12-11T10-00-00-000Z_01b.jsonl"], jsonLines(
+    { type: "session", version: 3, id: "01b", cwd: folder },
+    { type: "message", message: { role: "toolResult", toolName: "todo", details: { action: "add", todos: [{ id: 1, text: "Pi sketches the page", done: false }], nextId: 2 } } },
+  ));
+};
+const planTerminals = (machine, folder, since) => [["claude-code", "t51", AGENT_PID], ["codex", "t52", 1], ["pi", "t53", 1]].map(([app, id, pid]) =>
+  ({ address: machine ? `${machine}/${id}` : id, report: { app }, foreground: { pid, cwd: folder }, created_ms: since, state: "live" }));
+const realTodo = (verb, rest, { home, app }) => exec("sh", [REAL_TODO, verb, ...rest], { env: { ...process.env, HOME: home, HERDR_APP_HOME: app } });
+const PLAN_WORDS = ["Claude writes the reader", "Claude opens the PR", "Codex fixes the cause", "Pi sketches the page"];
+const planProgress = ["1 of 3 done", "1 of 2 done", "0 of 1 done"];
+const agentPlanRows = (db) => db.read("SELECT id, \"by\", text, started_at IS NOT NULL AS started, done_at IS NOT NULL AS done FROM todos ORDER BY \"by\", created;");
+const STARTED_MS = Date.now() - 60_000;
+const showsEveryPlan = async (tasks) => {
+  await tasks.poll();
+  const words = texts(tasks.page());
+  for (const step of [...PLAN_WORDS, ...planProgress]) assert.ok(words.includes(step), step);
+};
+
+test("A Claude Code, a Codex and a Pi agent show their own plan steps and states in Tasks, with no kanso-todo call and no message to them.", unixOnly, async (t) => {
+  const { db, dir } = await temporaryKdb(t);
+  const HOME = await temporary(t);
+  const folder = await temporary(t);
+  await keptPlans(HOME, folder);
+  const verbs = [];
   const hc = t.mock.fn(async () => success(""));
-  const host = { agents: () => [{ address: terminalId, status: "idle" }], hc };
-  const tasks = await todoTasks(t, { ...host, todoExec });
-  tasks.click("tasks-none-action");
-  await tasks.drain();
-
-  const { agentsTodo } = await load("kanso-settings/script-switch.js", ["agentsTodo"], {
-    ...host, ...drawingHost(), appHome: () => TODO_APP_HOME,
-    exec: async (_program, [, verb]) => todoExec(verb),
+  const tasks = await polledTasks(t, db, {
+    spaces: activeSpace({ ...shop, folder }),
+    terminals: () => planTerminals(null, folder, STARTED_MS),
+    todoExec: (verb, rest) => { verbs.push(verb); return realTodo(verb, rest, { home: HOME, app: dir }); },
+    hc,
   });
-  const { cx, drain } = timedContext([]);
-  const setting = agentsTodo(cx);
-  await drain();
-  setting.set(true, cx);
-  await drain();
+  await showsEveryPlan(tasks);
+  same((await agentPlanRows(db)).map(({ by, text, started, done }) => [by, text, started, done]), [
+    ["t51", "Claude reads the ticket", 0, 1], ["t51", "Claude writes the reader", 1, 0], ["t51", "Claude opens the PR", 0, 0],
+    ["t52", "Codex checks the logs", 0, 1], ["t52", "Codex fixes the cause", 1, 0],
+    ["t53", "Pi sketches the page", 0, 0],
+  ]);
 
-  const notices = [tasks.page(), setting.row({}, "")].map((page) => texts(page).join("\n"));
-  return { tasks, setting, hc, warning, rule, notices };
-};
-
-test("Tasks and Settings tell running agents even when the to-do rule cannot be installed.", async (t) => {
-  const { tasks, setting, hc, warning, rule, notices } = await tryTodoInstallWithConflict(t);
-  for (const words of notices) assert.ok(words.includes(warning), "The installation warning remains visible");
-  assert.deepEqual(wordsAt(tasks.page(), "tasks-none-action"), [TURN_ON]);
-  assert.equal(setting.on, false);
-  same(sentTo(hc), Array.from({ length: 2 }, () => ["send", terminalId, rule]));
-  for (const words of notices) assert.match(words, /Told 1 running agent/);
+  await claudeTask(HOME, "2", "Claude writes the reader", "completed");
+  await rm(join(HOME, ".claude", "tasks", CLAUDE_SESSION, "3.json"));
+  await tasks.poll();
+  const claude = (await agentPlanRows(db)).filter((row) => row.by === "t51").map(({ text, done }) => [text, done]);
+  same(claude, [["Claude reads the ticket", 1], ["Claude writes the reader", 1]]);
+  assert.ok(texts(tasks.page()).includes("2 of 2 done"));
+  assert.deepEqual([...new Set(verbs)], ["status", "plans"]);
+  assert.equal(hc.mock.callCount(), 0);
+  assert.equal(await claudeRuleLeft(HOME), false);
 });
 
-test("Tasks and Settings do not promise the rule to new conversations when setup stays off.", async (t) => {
-  const { notices } = await tryTodoInstallWithConflict(t);
-  assert.deepEqual(notices.filter((words) => /new conversations read it/i.test(words)), []);
-});
-
-const deliverTodoTo = async (addresses, status = "idle") => {
-  const { promise: unanswered } = Promise.withResolvers();
-  const outcomes = {
-    refused: failure("Agent disconnected"),
-    silent: unanswered,
-  };
-  const { tellAgents, toldWords } = await load("kanso-panel/todo-switch.js", ["tellAgents", "toldWords"], {
-    appHome: () => TODO_APP_HOME,
-    exec: async () => success("Keep your to-do up to date."),
-    agents: () => addresses.map((address) => ({ address, status })),
-    hc: async ([, address]) => outcomes[address] ?? success(""),
+test("Agents on light show their own plans in Tasks, read and kept on light.", unixOnly, async (t) => {
+  const { db, remote } = await tasksDatabases(t, { todoExec: realTodo });
+  const lightFolder = remoteShop.folder;
+  await keptPlans(remote.home, lightFolder);
+  const tasks = await polledTasks(t, db, {
+    ...remote.host, window: () => ({ platform: "macos" }),
+    spaces: activeSpace(remoteShop),
+    terminals: () => planTerminals(remoteShop.machine, lightFolder, STARTED_MS),
   });
-  const deadlines = [];
-  const { cx } = timedContext(deadlines);
-  const delivery = tellAgents(cx.timer);
-  await nextTurn();
-  for (const [, expire] of deadlines) expire();
-  const result = await delivery;
-  return { result, text: toldWords(result) };
-};
-
-test("Telling running agents distinguishes a refusal, an unanswered send, and no running agents.", async () => {
-  for (const [addresses, expected, words] of [
-    [["refused"], { tried: 1, sent: 0, unsure: 0, failed: false }, /Told 0 of 1.*1 could not be reached/],
-    [["silent"], { tried: 1, sent: 0, unsure: 1, failed: false }, /Told 0 of 1.*1 did not answer/],
-    [[], { tried: 0, sent: 0, unsure: 0, failed: false }, /No agent is running here now/],
-  ]) {
-    const { result, text } = await deliverTodoTo(addresses);
-    assert.match(text, words);
-    same(result, { ...expected, waiting: 0 });
-  }
+  await showsEveryPlan(tasks);
+  same((await agentPlanRows(remote.db)).map(({ by }) => by), ["t51", "t51", "t51", "t52", "t52", "t53"]);
+  same(await agentPlanRows(db), [], "This computer keeps none of light's steps");
 });
 
-test("Telling agents on light names light when no agents are running there.", async () => {
-  const { toldWords } = await load("kanso-panel/todo-switch.js", ["toldWords"]);
-  assert.equal(toldWords({}, false, remoteShop.machine), "No agent is running on light now.");
-});
-
-test("Telling running agents skips an agent waiting for my answer and says to answer before trying again.", async () => {
-  const { result, text } = await deliverTodoTo([terminalId], "blocked");
-  assert.match(text, /No agent was told\. 1 is waiting on its own question; answer, then tell agents again/);
-  same(result, { tried: 0, sent: 0, unsure: 0, waiting: 1, failed: false });
-});
-
-test("Telling running agents counts unanswered sends separately from refusals.", async () => {
-  const { text } = await deliverTodoTo(["confirmed", "silent", "refused"]);
-  assert.match(text, /Told 1 of 3 running agents/);
-  assert.match(text, /1 did not answer; look at it before telling again/);
-  assert.match(text, /1 could not be reached/);
+test("Tasks tells me to update light's older kansō when it cannot read its agents' plans.", async (t) => {
+  const unsupported = failure('kanso-todo: usage: kanso-todo add "<step>" "<detail>" | start <id> | done <id> | list | rule');
+  const remote = async (verb) => (verb === "plans" ? unsupported : success("on\n"));
+  const tasks = await tasksOnLight(t, remote, { terminals: () => planTerminals(remoteShop.machine, remoteShop.folder, 1) });
+  await tasks.poll();
+  assert.ok(wordsAt(tasks.page(), "tasks-turned").includes("light has an older kansō: update it there to see its agents' plans."));
 });
 
 test("Empty Tasks on Windows tells me where to-dos appear without offering an unavailable switch.", async (t) => {
@@ -406,14 +385,14 @@ const remoteTodoHost = async (t, Kdb, machine, {
       return nativePlatform === "windows" ? success("Win32NT\n") : failure("Command not found", 127);
     }
     if (args.at(-1)?.endsWith("$HOME") || args.at(-1) === 'printf %s "$HOME"') return success(home);
-    if (command === "sh" && args[0] === script) return todoExec(args[1]);
+    if (command === "sh" && args[0] === script) return todoExec(args[1], args.slice(2), { home, app });
     if (command === "sqlite3" && args.some((arg) => arg.includes("SELECT todos.*"))) {
       const reply = readPlans();
       if (reply) return reply;
     }
     return exec(command, args, options);
   };
-  return { db, host: { exec: run, window: nativeWindow } };
+  return { db, home, host: { exec: run, window: nativeWindow } };
 };
 
 const todoTasks = async (t, host = {}) => {
@@ -438,13 +417,11 @@ const tasksOnLight = async (t, remoteExec, { todoExec, heldProject, readPlans, .
     spaces: activeSpace(remoteShop), todoExec, ...host,
   });
 };
-const todoVerbs = (mock) => mock.mock.calls.flatMap(({ arguments: args }) => args);
-const LIGHT_TODO_RULE = "Keep the project to-do up to date.";
-
+const todoVerbs = (mock) => mock.mock.calls.map(({ arguments: [verb] }) => verb);
 const switchScript = (installed = false) => {
   const script = (verb) => {
     if (verb === "install") installed = true;
-    return success(verb === "rule" ? LIGHT_TODO_RULE : installed ? "on\n" : "off\n");
+    return success(verb === "plans" ? "" : installed ? "on\n" : "off\n");
   };
   script.turnOff = () => { installed = false; };
   return script;
@@ -459,7 +436,7 @@ const lightTodoSwitch = async (t, { initiallyOn = false, ...host } = {}) => {
     const before = remote.mock.callCount();
     tasks.click(action);
     await tasks.drain();
-    assert.deepEqual(todoVerbs(remote).slice(before), ["steps", "install", "status", "rule"]);
+    assert.deepEqual(todoVerbs(remote).slice(before), ["plans", "install", "status"]);
   };
   return { ...tasks, remote, installFrom, turnOff: script.turnOff };
 };
@@ -475,31 +452,17 @@ test("Tasks on Windows can turn on agents for the active project on light.", asy
   await installFrom("tasks-none-action", TURN_ON);
 });
 
-test("Tell running agents turns the rule back on when it was turned off on light.", async (t) => {
-  const { view, cx, drain, installFrom, turnOff } = await lightTodoSwitch(t, { initiallyOn: true });
-  turnOff();
-  view.follow(cx);
-  view.load(cx);
-  await drain();
-
-  await installFrom("tasks-none-action", TELL);
-});
-
-test("One press in Tasks turns on the to-do on light and tells only light's running agents.", async (t) => {
-  const local = t.mock.fn(async (verb) => success(verb === "rule" ? "Local to-do rule" : "off\n"));
-  const running = `${remoteShop.machine}/t3`;
-  const agents = () => [
-    ...[terminalId, "grey/t2", running].map((address) => ({ address, status: "working" })),
-    { address: `${remoteShop.machine}/t4`, status: "blocked" },
-  ];
+test("One press in Tasks shows agents' plans on light, changes nothing on this computer and sends no agent anything.", async (t) => {
+  const local = t.mock.fn(async () => success("off\n"));
+  const agents = () => [terminalId, "grey/t2", `${remoteShop.machine}/t3`].map((address) => ({ address, status: "working" }));
   const hc = t.mock.fn(async () => success(""));
   const { click, drain, remote } = await lightTodoSwitch(t, { todoExec: local, agents, hc });
   click("tasks-none-action");
   await drain();
 
   same(
-    { light: todoVerbs(remote), local: todoVerbs(local), sent: sentTo(hc) },
-    { light: ["status", "steps", "install", "status", "rule"], local: [], sent: [["send", running, LIGHT_TODO_RULE]] },
+    { light: todoVerbs(remote), local: todoVerbs(local), sent: hc.mock.callCount() },
+    { light: ["status", "plans", "install", "status"], local: [], sent: 0 },
   );
 });
 
@@ -507,21 +470,18 @@ test("Empty Tasks reads light's switch rather than this computer's switch.", asy
   const { page } = await tasksOnLight(t, async () => success("on\n"), {
     todoExec: async () => success("off\n"),
   });
-  assert.deepEqual(wordsAt(page(), "tasks-none-action"), [TELL]);
+  noPlanShown(page());
 });
 
-test("Turn on tells me to update light's older kansō without installing or reading the rule.", async (t) => {
+test("Turn on tells me to update light's older kansō without turning anything on there.", async (t) => {
   const unsupported = failure('kanso-todo: usage: kanso-todo add "<step>" "<detail>"');
-  const remote = t.mock.fn(async (verb) => verb === "steps" ? unsupported : success("off\n"));
+  const remote = t.mock.fn(async (verb) => verb === "plans" ? unsupported : success("off\n"));
   const { click, drain, page } = await tasksOnLight(t, remote);
-  const action = "tasks-none-action";
-  assert.deepEqual(wordsAt(page(), action), [TURN_ON]);
-  click(action);
-  await drain();
+  await pressShow({ page, click, drain });
 
   const notice = "light has an older kansō: update it there, then turn this on again.";
   assert.ok(wordsAt(page(), "tasks-turned").includes(notice));
-  assert.deepEqual(todoVerbs(remote), ["status", "steps"]);
+  assert.deepEqual(todoVerbs(remote), ["status", "plans"]);
 });
 
 test("Tasks offers no Turn on button when light runs Windows.", async (t) => {
@@ -547,12 +507,12 @@ test("Tasks refreshes light's switch after 15 seconds without leaving the projec
     Date: class extends globalThis.Date { static now() { return now; } },
   });
   const label = () => wordsAt(page(), "tasks-none-action");
-  assert.deepEqual(label(), [TELL]);
+  assert.deepEqual(label(), []);
   turnOff();
 
   now += 14_999;
   await poll();
-  assert.deepEqual(label(), [TELL]);
+  assert.deepEqual(label(), []);
   now += 1;
   await poll();
   assert.deepEqual(label(), [TURN_ON]);
@@ -602,7 +562,7 @@ test("Tasks rereads light's switch when returning from a project on this compute
   const tasks = await tasksOnLight(t, async () => success(turnedOn ? "on\n" : "off\n"), { spaces });
   const visit = selectAt(tasks, spaces);
   const label = () => wordsAt(tasks.page(), "tasks-none-action");
-  assert.deepEqual(label(), [TELL]);
+  assert.deepEqual(label(), []);
 
   visit(shop);
   await tasks.drain();
@@ -634,12 +594,12 @@ test("A late status reply from light cannot overwrite a successful Turn on.", { 
   try {
     tasks.click(action);
     await tasks.pending.at(-1);
-    assert.deepEqual(wordsAt(tasks.page(), action), [TELL]);
+    assert.deepEqual(wordsAt(tasks.page(), action), []);
   } finally {
     stale.resolve(success("off\n"));
     await tasks.drain();
   }
-  assert.deepEqual(wordsAt(tasks.page(), action), [TELL]);
+  assert.deepEqual(wordsAt(tasks.page(), action), []);
 });
 
 test("Opening Tasks shows a skeleton before its first load.", async () => {

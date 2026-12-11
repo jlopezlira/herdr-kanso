@@ -8,8 +8,9 @@ import { section } from "./ui-section.js";
 import { stateBlock } from "./ui-state.js";
 import { emptyState, skeletonOf } from "./kit.js";
 import { scrollPage, pageHeader } from "./ui-page.js";
-import { kdbOn, seenAddress, q } from "./kdb.js";
-import { runTodo, todoOn, tellAgents, toldWords } from "./todo-switch.js";
+import { kdbOn, seenAddress, localAddress, q } from "./kdb.js";
+import { runTodo, todoOn, olderThere } from "./todo-switch.js";
+import { planAgents, planArgs, readPlans, planPrefix, planShape, planSql } from "./todo-plans.js";
 import { mapSeries, tryOrAsync } from "./pure.js";
 import { TODO_MS, FOLLOW_MS, SWITCH_MS, DONE, PROJECTS, placeOf, sameRows, withSpaces, ageOf, plansOf, stepState } from "./todo.js";
 import { currentSteps, endedPlans, endedSteps } from "./todo-sql.js";
@@ -24,6 +25,7 @@ const refolded = (keys) => Object.fromEntries(Object.entries(keys).map(([key, va
   return [at < 0 ? key : `${placeMatch(key.slice(0, at))}${key.slice(at)}`, value];
 }));
 const TODO_COLUMNS = "SELECT name FROM pragma_table_info('todos');";
+const SHOW_PLANS = "Show agents' plans";
 const NEXT_SHOWN = 3;
 const ROWS_SHOWN = 20;
 const ROWS_LEAST = 5;
@@ -66,6 +68,7 @@ export class Tasks {
     this.opened ??= {};
     this.ended ??= {};
     this.named = new Map();
+    this.shapes = {};
     this.cleared = null;
     this.front = this.frontKey();
     this.frontOn = this.frontMachine();
@@ -200,6 +203,27 @@ export class Tasks {
     cx.notify();
   }
 
+  async readAgentPlans(machine) {
+    if (this.agentsOn[machine] !== true || !this.scripted(machine)) return;
+    const live = planAgents(terminals(), (address) => localAddress(address, machine || null));
+    if (!live.length) return;
+    const r = await runTodo("plans", machine || null, planArgs(live));
+    if (olderThere(r)) {
+      this.setTurn(machine, { text: `${machine || "This computer"} has an older kansō: update it there to see its agents' plans.`, failed: true });
+      return;
+    }
+    if (r.code !== 0) return;
+    const since = new Map(live.map((a) => [a.who, a.since]));
+    const now = Date.now();
+    const changed = readPlans(r.stdout).map((plan) => ({ plan, key: `${machine}|${plan.who}|${planPrefix(plan)}`, shape: planShape(plan) }))
+      .filter(({ key, shape }) => this.shapes[key] !== shape);
+    if (!changed.length) return;
+    try {
+      await (await this.dbOn(machine)).sql(changed.flatMap(({ plan }) => planSql(plan, { now, since: since.get(plan.who), q })));
+      this.shapes = { ...this.shapes, ...Object.fromEntries(changed.map(({ key, shape }) => [key, shape])) };
+    } catch {}
+  }
+
   load(cx) {
     const machine = this.frontMachine();
     if (Date.now() - (this.checked[machine] ?? 0) >= SWITCH_MS) this.switchOn(machine, cx, true);
@@ -207,6 +231,7 @@ export class Tasks {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
+        await tryOrAsync(() => this.readAgentPlans(machine));
         if (await this.read()) cx.notify();
         await this.readSteps(cx);
         await this.keepNames();
@@ -430,8 +455,7 @@ export class Tasks {
     this.asked = { ...this.asked, [machine]: (this.asked[machine] ?? 0) + 1 };
     cx.notify();
     cx.spawn(async (cx) => {
-      const fresh = await runTodo("steps", machine || null);
-      if (fresh.code !== 0 && /usage: kanso-todo/.test(fresh.stderr ?? "")) {
+      if (olderThere(await runTodo("plans", machine || null))) {
         this.setTurn(machine, { text: `${machine || "This computer"} has an older kansō: update it there, then turn this on again.`, failed: true });
         cx.notify();
         return;
@@ -439,9 +463,8 @@ export class Tasks {
       const r = await runTodo("install", machine || null);
       const on = await todoOn(machine || null);
       this.agentsOn = { ...this.agentsOn, [machine]: on };
-      const told = await tellAgents(cx.timer, machine || null);
       const warned = r.code === 0 ? "" : String(r.stderr || r.stdout || "It could not be turned on").trim().split("\n").at(-1);
-      this.setTurn(machine, { text: [warned, toldWords(told, on === true, machine || null)].filter(Boolean).join(" "), failed: Boolean(warned) || told.failed });
+      this.setTurn(machine, warned ? { text: warned, failed: true } : {});
       cx.notify();
     });
   }
@@ -449,10 +472,10 @@ export class Tasks {
   emptyBlock(c, listed) {
     const machine = this.frontMachine(), turn = this.turnOf(machine), agentsOn = this.agentsOn[machine];
     if (!this.scripted(machine)) return listed ? div() : emptyState({ text: "Each agent's plan for this project shows here" })("tasks-none", c);
-    const action = turn.busy ? "" : agentsOn ? "Tell running agents" : "Turn on for my agents";
-    const text = agentsOn ? "No agent has a plan for this project yet" : "Turn this on and Claude Code, Codex and Pi show here what they will do, step by step";
+    const action = turn.busy || agentsOn ? "" : SHOW_PLANS;
+    const text = agentsOn ? "No agent has a plan for this project yet" : "Turn this on and Tasks shows the plan Claude Code, Codex and Pi keep as they work, step by step";
     const control = listed
-      ? (action ? row("tasks-switch", c, { name: action, icon: agentsOn ? "send" : "power", onClick: (cx) => this.turnOn(cx) }) : div())
+      ? (action ? row("tasks-switch", c, { name: action, icon: "power", onClick: (cx) => this.turnOn(cx) }) : div())
       : emptyState({ text, action })("tasks-none", c, { onClick: (cx) => this.turnOn(cx) });
     return v_flex().w_full().gap(G.sm)
       .child(control)

@@ -1,8 +1,6 @@
 #!/bin/sh
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 db=$home/data/kanso/kanso.db
-shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-me="sh $(shq "$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")")"
 mark="kanso-todo"
 here=$(pwd -P)
 who=${HC_TERMINAL_ID:-}
@@ -10,6 +8,11 @@ umask 077
 claude_rule=$HOME/.claude/rules/kanso-todo.md
 pi_append=$HOME/.pi/agent/APPEND_SYSTEM.md
 codex_config=$HOME/.codex/config.toml
+claude_dir=$HOME/.claude
+codex_sessions=$HOME/.codex/sessions
+pi_sessions=${PI_CODING_AGENT_SESSION_DIR:-$HOME/.pi/agent/sessions}
+hidden=$home/data/kanso/plans-hidden
+cleaned=$home/data/kanso/rules-removed
 
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
 sql() { sqlite3 -cmd ".timeout 5000" "$db" "$@"; }
@@ -24,13 +27,6 @@ columns() {
   done
 }
 new_id() { printf '%x%s' "$(date +%s)" "$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"; }
-
-rule() {
-  cat <<RULE
-## To-do in kansō
-Show your plan in kansō while you work, without being asked, so the person sees what you will do. Before you start work, add every step you plan, in order, each with one line saying what it changes or why: \`$me add "<step>" "<detail>"\`. When you begin a step: \`$me start <id>\`. When you finish it: \`$me done <id>\`. When the plan changes, add the new steps. \`$me list\` shows your steps with their ids and states.
-RULE
-}
 
 us=$(printf '\037')
 case $(uname -s 2>/dev/null) in
@@ -103,8 +99,6 @@ codex_strip() { awk -v m="$mark" '
 top_block() { [ -f "$1" ] && codex_strip "$1" >/dev/null; }
 drop_top() { top_block "$1" || return 0; codex_strip "$1" > "$1.kanso"; put "$1" "$1.kanso" || { rm -f "$1.kanso"; return 1; }; }
 ours() { [ -f "$claude_rule" ] && [ "$(head -n 1 "$claude_rule")" = "<!-- $mark -->" ]; }
-top_key() { [ -f "$2" ] || return 1; grep -Eq "$1|\\\\[uU][0-9a-fA-F]{4}" "$2"; [ $? -ne 1 ]; }
-end_line() { [ -s "$1" ] && [ -n "$(tail -c1 "$1")" ] && echo >> "$1"; true; }
 
 lock=$HOME/.kanso-todo.lock
 take() { ( set -C; echo $$ > "$1" ) 2>/dev/null; }
@@ -121,69 +115,90 @@ locked() {
   trap 'rm -f "$lock"' EXIT
   trap 'exit 1' INT TERM
 }
-block_of() { awk -v m="$mark" -v first="$2" '
-    $0 == "# " m { if ((getline n) > 0 && n == first) { on = 1; buf = n; next } if (on) buf = buf "\n" $0 "\n" n; next }
-    on && $0 == "# /" m { print buf; exit }
-    on { buf = buf "\n" $0 }' "$1"; }
-fresh() {
-  r=$(rule)
-  if [ -d "$HOME/.claude" ] && [ ! -f "$claude_rule" ]; then return 1; fi
-  if ours && [ "$(sed 1d "$claude_rule")" != "$r" ]; then return 1; fi
-  if [ -d "$HOME/.pi/agent" ] && { ! has_block "$pi_append" || [ "$(block_of "$pi_append" "## To-do in kansō")" != "$r" ]; }; then return 1; fi
-  if top_block "$codex_config" && [ "$(block_of "$codex_config" "developer_instructions = '''")" != "$(printf "developer_instructions = '''\n%s\n'''" "$r")" ]; then return 1; fi
-  if [ -f "$codex_config" ] && ! top_block "$codex_config" && ! top_key developer_instructions "$codex_config"; then return 1; fi
-  return 0
-}
+status() { if [ -f "$hidden" ]; then echo off; else echo on; fi; }
 
-status() {
-  if ours || has_block "$pi_append" || top_block "$codex_config"; then echo on; else echo off; fi
-}
-
-toml_ok() {
-  command -v python3 >/dev/null 2>&1 || return 0
-  python3 - "$1" <<'PY' 2>/dev/null
-import sys
-try:
-    import tomllib
-except ImportError:
-    sys.exit(0)
-with open(sys.argv[1], "rb") as f:
-    tomllib.load(f)
-PY
-}
-
-install() {
-  [ -f "$db" ] || fail "kansō has not made its database yet; open kansō once and try again"
-  missed=""
-  wrote=0
-  if [ -d "$HOME/.claude" ]; then
-    if [ -f "$claude_rule" ] && ! ours; then missed="Claude Code already has its own $claude_rule: add the rule there yourself"
-    elif mkdir -p "$(dirname "$claude_rule")" && { echo "<!-- $mark -->"; rule; } > "$claude_rule"; then echo "Claude Code: on"; wrote=$((wrote + 1))
-    else missed="kansō could not write $claude_rule"; fi
-  fi
-  if [ -d "$HOME/.pi/agent" ]; then
-    if drop_block "$pi_append" && end_line "$pi_append" && { echo "# $mark"; rule; echo "# /$mark"; } >> "$pi_append"; then echo "Pi: on"; wrote=$((wrote + 1))
-    else missed="${missed:+$missed; }kansō could not write $pi_append"; fi
-  fi
-  if [ -f "$codex_config" ]; then
-    codex_strip "$codex_config" > "$codex_config.mine"
-    if top_key developer_instructions "$codex_config.mine"; then rm -f "$codex_config.mine"; missed="${missed:+$missed; }Codex already has developer_instructions in $codex_config: add the rule there yourself"
-    elif ! { echo "# $mark"; printf "developer_instructions = '''\n"; rule; printf "'''\n"; echo "# /$mark"; cat "$codex_config.mine"; } > "$codex_config.kanso"; then rm -f "$codex_config.kanso" "$codex_config.mine"; missed="${missed:+$missed; }kansō could not write $codex_config"
-    elif ! toml_ok "$codex_config.kanso"; then rm -f "$codex_config.kanso" "$codex_config.mine"; missed="${missed:+$missed; }kansō left $codex_config as it was: the rule would not fit in it"
-    elif rm -f "$codex_config.mine" && put "$codex_config" "$codex_config.kanso"; then echo "Codex: on"; wrote=$((wrote + 1))
-    else missed="${missed:+$missed; }kansō could not write $codex_config"; fi
-  fi
-  [ -z "$missed" ] || fail "$missed; $me rule prints the rule"
-  [ "$wrote" -gt 0 ] || fail "found no Claude Code, Codex or Pi settings on this computer"
-  echo on
-}
-
-uninstall() {
+unrule() {
   if ours; then rm -f "$claude_rule"; fi
   drop_block "$pi_append" || fail "kansō could not write $pi_append"
   [ -f "$pi_append" ] && [ ! -s "$pi_append" ] && rm -f "$pi_append"
   drop_top "$codex_config" || fail "kansō could not write $codex_config"
+}
+
+show() { rm -f "$hidden" || fail "kansō could not write $hidden"; echo on; }
+
+hide() {
+  unrule
+  mkdir -p "$(dirname "$hidden")" && : > "$hidden" || fail "kansō could not write $hidden"
   echo off
+}
+
+refresh() {
+  [ -f "$cleaned" ] && return 0
+  unrule >/dev/null 2>&1 || return 0
+  mkdir -p "$(dirname "$cleaned")" && : > "$cleaned"
+}
+
+family() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    { kids[$2] = kids[$2] " " $1 }
+    END { out = root; n = 1; todo[1] = root
+      while (n) { p = todo[n--]; m = split(kids[p], ks, " "); for (i = 1; i <= m; i++) { out = out " " ks[i]; todo[++n] = ks[i] } }
+      print out }'
+}
+
+header() { printf '\036%s\037%s\037%s\037%s\037%s\037%s\n' "$who" "$engine" "$project" "$folder" "$1" "$2"; }
+
+claude_plan() {
+  for p in $(family "$1"); do
+    f=$claude_dir/sessions/$p.json
+    [ -f "$f" ] || continue
+    sid=$(sed -n 's/.*"sessionId" *: *"\([A-Za-z0-9-]*\)".*/\1/p' "$f" | head -n 1)
+    [ -n "$sid" ] || continue
+    set -- "$claude_dir/tasks/$sid"/*.json
+    if [ -f "$1" ]; then
+      header "$sid" tasks
+      for t in "$@"; do printf '\035%s\n' "$(basename "$t")"; cat "$t"; echo; done
+    else
+      header "$sid" todowrite
+      grep -h '"name":"TodoWrite"' "$claude_dir/projects"/*/"$sid.jsonl" 2>/dev/null | tail -n 3
+    fi
+    return 0
+  done
+}
+
+newest() {
+  find "$1" -name "$2" -mmin "-$3" 2>/dev/null | {
+    best=
+    while IFS= read -r f; do
+      first=$(head -n 1 "$f")
+      case $first in *"\"cwd\":\"$cwd\""*) ;; *) continue ;; esac
+      case $first in *'"subagent"'*) continue ;; esac
+      if [ -z "$best" ] || [ "$f" -nt "$best" ]; then best=$f; fi
+    done
+    printf '%s' "$best"
+  }
+}
+
+engine_plan() {
+  f=$(newest "$1" "$2" "$minutes")
+  [ -n "$f" ] || return 0
+  s=$(basename "$f" .jsonl)
+  header "$s" "$engine"
+  grep -E "$3" "$f" | tail -n 5
+}
+
+plan_of() {
+  engine=$1 who=$2 pid=$3 since=$4 cwd=$5
+  case $since in ''|*[!0-9]*) since=0 ;; esac
+  minutes=$(( ($(date +%s) - since) / 60 + 2 ))
+  here=$cwd
+  folder=$(spelled "$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$cwd")")
+  project=$(find_project) || project=
+  case $engine in
+    claude) case $pid in ''|*[!0-9]*) ;; *) claude_plan "$pid" ;; esac ;;
+    codex) engine_plan "$codex_sessions" 'rollout-*.jsonl' 'update_plan|plan_update' ;;
+    pi) engine_plan "$pi_sessions" '*.jsonl' '"toolName":"todo"' ;;
+  esac
 }
 
 case "$1" in
@@ -218,11 +233,15 @@ case "$1" in
     mine_here=$(steps_here) || exit 1
     n=$(sql "UPDATE todos SET done_at=$(now) WHERE id=$(q "$2") AND $mine_here AND done_at IS NULL; SELECT changes();") || fail "cannot close $2"
     [ "$n" = 1 ] || fail "you have no open step $2 in this project" ;;
-  rule) rule ;;
+  plans)
+    shift
+    [ $(($# % 5)) -eq 0 ] || fail 'usage: kanso-todo plans [<engine> <terminal> <pid> <since> <folder>]...'
+    [ $# -eq 0 ] || [ -f "$db" ] || fail "kansō has not made its database yet; open kansō once and try again"
+    while [ $# -ge 5 ]; do plan_of "$1" "$2" "$3" "$4" "$5"; shift 5; done ;;
   steps) echo "add start done list" ;;
-  refresh) locked || exit 0; [ "$(status)" = on ] || exit 0; fresh || install >/dev/null; exit 0 ;;
+  refresh) locked || exit 0; refresh; exit 0 ;;
   status) status ;;
-  install) locked || fail "another kansō is changing the rule; try again"; install ;;
-  uninstall) locked || fail "another kansō is changing the rule; try again"; uninstall ;;
-  *) fail 'usage: kanso-todo add "<step>" "<detail>" | start <id> | done <id> | list | rule' ;;
+  install) show ;;
+  uninstall) locked || fail "another kansō is changing the agents' settings; try again"; hide ;;
+  *) fail 'usage: kanso-todo add "<step>" "<detail>" | start <id> | done <id> | list | plans' ;;
 esac

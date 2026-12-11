@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Changed
+
+- Tasks shows the plan Claude Code, Codex and Pi already keep as they work, with each step's state, on this computer and on another computer, without asking the agents to do anything. kansō no longer adds a to-do rule to your agents' instructions or sends a message to running agents, and removes, once, the rule it added before. In settings, Show agents' plans in Tasks turns this on and off. Claude Code shows its task list when its task tools are on, and otherwise its to-do list; Pi shows the list of its todo extension.
+
 ## [4.5.0] - 2026-12-09
 
 ### Added
