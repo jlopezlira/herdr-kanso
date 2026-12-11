@@ -5,17 +5,15 @@ import { G, T } from "./ui.js";
 import { toggleSwitch } from "./ui-toggle.js";
 import { stateBlock } from "./ui-state.js";
 import { paths } from "./platform-paths.js";
-import { tellAgents, toldWords } from "./todo-switch.js";
 
 const SUPPORTED = new Set(["macos", "linux"]);
 
 const lastLine = (text) => String(text ?? "").trim().split("\n").at(-1) ?? "";
 
 export class ScriptSwitch {
-  constructor(cx, { id, script, labels, after = null }) {
+  constructor(cx, { id, script, labels, note = null }) {
     this.id = id;
-    this.after = after;
-    this.note = null;
+    this.note = note;
     this.script = script;
     this.labels = labels;
     this.platform = window()?.platform ?? "macos";
@@ -51,7 +49,6 @@ export class ScriptSwitch {
       const r = await this.run(next ? "install" : "uninstall");
       this.on = await this.status();
       this.said = r.code === 0 ? null : { text: lastLine(r.stderr) || lastLine(r.stdout) || "It could not be changed" };
-      this.note = next && this.after ? await this.after(after.timer, this.on === true) : null;
       this.busy = false;
       this.wanted = null;
       after.notify();
@@ -73,4 +70,10 @@ export class ScriptSwitch {
 }
 
 export const markdownOpener = (cx) => new ScriptSwitch(cx, { id: "markdown-opener", script: ["kanso-tabs", "markdown-handler.sh"], labels: { macos: "Open .md files in kansō", linux: "Open .md and text files in kansō" } });
-export const agentsTodo = (cx) => new ScriptSwitch(cx, { id: "agents-todo", script: ["kanso-panel", "kanso-todo"], labels: { macos: "Agents keep the to-do", linux: "Agents keep the to-do" }, after: async (timer, installed) => toldWords(await tellAgents(timer), installed) });
+const PLANS_NOTE = "Turns on the plan each agent keeps, in its own settings, and shows it in Tasks for agents started after: Claude Code's task list, Codex's plan and the list of Pi's todo extension.";
+
+export const agentsTodo = (cx) => new ScriptSwitch(cx, {
+  id: "agents-todo", script: ["kanso-panel", "kanso-todo"],
+  labels: { macos: "Show agents' plans in Tasks", linux: "Show agents' plans in Tasks" },
+  note: PLANS_NOTE,
+});
