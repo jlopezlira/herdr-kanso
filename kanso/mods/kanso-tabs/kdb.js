@@ -96,6 +96,8 @@ DELETE FROM since_events WHERE kind IN ('sleep_finished','sleep_failed');DELETE 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sleep_jobs(id TEXT PRIMARY KEY, state TEXT NOT NULL, request TEXT NOT NULL, result TEXT, updated INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS sleep_one_worker ON sleep_jobs(state) WHERE state='claimed';
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, name TEXT, title TEXT, said INTEGER, program TEXT, cwd TEXT, space_id TEXT, tab_id TEXT, pos INTEGER,
   terminal TEXT, status TEXT NOT NULL DEFAULT 'unknown', since INTEGER, seen INTEGER NOT NULL, project TEXT, project_at INTEGER);
 CREATE INDEX IF NOT EXISTS agents_space ON agents(space_id, status);

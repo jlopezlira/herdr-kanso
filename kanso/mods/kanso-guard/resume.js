@@ -86,7 +86,16 @@ export const SLEEP_PENDING = "kanso.sleep.pending";
 export const SLEEP_WAKING = "kanso.sleep.waking";
 export const SLEEP_FAILED = "kanso.sleep.failed";
 export const COULD_NOT_SLEEP = "could not sleep";
-export const isSessionId = (id) => /^[0-9a-f-]{36}$/.test(String(id ?? ""));
+export const isSessionId = (id) => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+export const AWAY_LABEL = "kanso.away";
+export function awayOf(term) {
+  try {
+    const mark = JSON.parse(term?.labels?.[AWAY_LABEL] || "null");
+    if (!mark || (term.created_ms && mark.created !== term.created_ms)) return null;
+    return mark.keep || (isSessionId(mark.id) && mark.id === term.labels[RESUME_LABEL]) ? mark : null;
+  } catch { return null; }
+}
+export const clearSleep = (terminal) => ["label", terminal, "kanso.resume=", "kanso.away="];
 export function resumeOf(program, run, { id, file } = {}) {
   if (program === "claude") return resumeArgv(run, id);
   if (program === "codex") return isSessionId(id) ? [...run, "resume", id] : null;

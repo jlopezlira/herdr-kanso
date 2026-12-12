@@ -1,314 +1,148 @@
-import { paths } from "./platform-paths.js";
-// Sleep, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
-// Props: sleep { scope: "agent" | "tab" | "project", space, tab, pane }, wake { space, tab, terminal }.
-// Asleep is Herdr's own state: each Claude terminal keeps its conversation id as a label, and its tab is settled.
 import { View } from "gpui-kit";
-import { spaces, panes, terminals, shared, setShared, hc, run, props, closeOverlay, theme, home } from "herdr";
-import { isClaude, promptEmpty, asksToExit, RESUME_LABEL, isSessionId, resumeLine, asleepTerminal, SLEEP_PENDING, SLEEP_WAKING, SLEEP_FAILED, COULD_NOT_SLEEP, withoutTerminals } from "./resume.js";
-import { tilde, describe, spaceBeside } from "./tabkit.js";
-import { focusOn, bounded } from "./pure.js";
+import { spaces, shared, props, closeOverlay, theme } from "herdr";
+import { tilde } from "./tabkit.js";
+import { focusOn, afterMount } from "./pure.js";
 import { tokens } from "./ui.js";
-import { dialog, statusNotes } from "./ui-dialog.js";
+import { dialog } from "./ui-dialog.js";
 import { skeletonOf, row, stack } from "./kit.js";
+import { newId } from "./kdb.js";
+import { RESULT, appName, machineOf } from "./sleep-model.js";
+import { review } from "./sleep-host.js";
+import { queueSleep } from "./sleep-worker.js";
 
-export const CLEAR_MS = 3000;
-export const RESEND_MS = 5000;
-export const EXIT_MS = 45_000;
-const TICK_MS = 600;
-// What each scope stops, and how Wake brings it back.
-const WHAT_SLEEPS = Object.freeze({
-  project: "Every tab's agents exit and the tabs are put away. Wake brings them back, each agent on its conversation.",
-  agent: "It exits and its pane stays as a shell. Wake starts it there again, on its conversation.",
-  tab: "Its agents exit and the tab is put away. Wake brings it back, each agent on its conversation.",
-});
-
-export function sleepBlocker(recs) {
-  const r = [...recs].map(([, x]) => x).find((x) => x?.status?.state === "working" || x?.status?.state === "blocked");
-  return r ? `${r.labels?.["kanso.name"] || r.title || r.address} is ${r.status.state === "working" ? "working" : "waiting on you"}` : null;
-}
-
-// At its own shell's prompt: another shell in front (a script, say) counts as running.
-export const atPrompt = (x) => Boolean(x) && (!x.foreground?.pid || x.foreground.pid === x.pid);
-export const labelArgs = (terminal, session = "") => ["label", terminal, `${RESUME_LABEL}=${isSessionId(session) ? session : ""}`];
-
-// The tabs settle; what was shown moves to a tab still awake, else to the project beside.
-export function hideCommands(space, ids, all) {
-  const settle = ids.map((id) => ["tab.settle", { id }]);
-  const tabs = space?.tabs ?? [];
-  if (!space?.active || !tabs.some((t) => t.active && ids.includes(t.id))) return settle;
-  const tab = tabs.find((t) => !t.settled && !ids.includes(t.id));
-  const other = tab ? null : spaceBeside(space.id, all);
-  return [...settle, ...(tab ? [["tab.select", { id: tab.id }]] : other ? [["space.select", { id: other.id }]] : [])];
-}
-
-// reads: each terminal as read ({ terminal, resume, running }). An agent alone exits and its tab stays.
-export function sleepPlan(scope, space, ids, reads, all) {
-  return {
-    exits: reads.filter((r) => r.resume),
-    interrupts: scope === "agent" ? [] : reads.filter((r) => !r.resume && r.running).map((r) => r.terminal),
-    after: scope === "agent" ? [] : hideCommands(space, ids, all),
-  };
-}
-
-export function wakePlan(space, ids, terminal, ps, terms) {
-  const tabs = (space?.tabs ?? []).filter((t) => ids.includes(t.id));
-  const term = new Map(terms.map((k) => [k.address, k]));
-  const asleep = (terminal ? [terminal] : ps.filter((p) => ids.includes(p.tab)).map((p) => p.terminal)).filter((t) => asleepTerminal(term.get(t)));
-  return {
-    commands: [...tabs.filter((t) => t.settled).map((t) => ["tab.unsettle", { id: t.id }]),
-      ...(space && !space.active ? [["space.select", { id: space.id }]] : []), ...(tabs[0] ? [["tab.select", { id: tabs[0].id }]] : [])],
-    sessions: asleep.map((t) => {
-      const record = term.get(t);
-      return {
-        name: record.labels?.["kanso.name"] || record.title || t,
-        resume: ["send", t, resumeLine(record.labels[RESUME_LABEL])],
-        clear: labelArgs(t),
-      };
-    }),
-  };
-}
-
-const wakeFailure = (rows) => `${rows.map((row) => row.note).join("; ")}.`;
-
-const ending = (trace) => trace.filter((row) => row.step === "/exit" || row.step === "Enter");
-const mayClear = (trace) => ending(trace).every((row) => row.outcome === "refused");
-const unconfirmed = (name, detail) => `${name}'s exit was not confirmed: ${detail}`;
-const unreadable = (name, step) => `${name}'s ${step} could not be read`;
-
-async function exitOne(cx, agent) {
-  const kept = await host(cx, labelArgs(agent.terminal, agent.resume));
-  if (kept.outcome !== "ok") return said(agent.name, kept);
-  const why = await leave(cx, agent);
-  if (!why) return null;
-  if (!mayClear(why.trace)) return unconfirmed(agent.name, why.detail);
-  const back = await host(cx, labelArgs(agent.terminal));
-  return back.outcome === "ok" ? why.text : `${why.text}; ${said(agent.name, back)}`;
-}
-
-async function wakeOne(cx, session) {
-  const resumed = await host(cx, session.resume);
-  if (resumed.outcome === "unanswered") return { note: `${session.name}'s send was not confirmed` };
-  if (resumed.outcome === "refused") return { note: `${session.name} did not come back` };
-  const cleared = await host(cx, session.clear);
-  if (cleared.outcome === "ok") return null;
-  if (cleared.outcome === "unanswered") return { note: `${session.name} is awake, but the label was not confirmed` };
-  return { note: `${session.name} is awake, but still looks asleep` };
-}
-
-// One look at a Claude on its way out: what to press, or why it could not leave. st: { pid, name, at, sent, last }.
-export function exitStep(st, x, screen, now) {
-  if (atPrompt(x)) return { done: true };
-  if (x && x.foreground?.pid !== st.pid) return { fail: `${st.name}'s terminal changed` };
-  if (x == null || screen == null) return { unknown: true };
-  if (st.sent != null && now - st.sent > EXIT_MS) return { fail: `${st.name} did not exit` };
-  if (st.sent == null) {
-    if (promptEmpty(screen)) return { act: "exit", st: { ...st, sent: now, last: now } };
-    return now - st.at > CLEAR_MS ? { fail: `${st.name}'s prompt could not be cleared` } : { st };
-  }
-  if (asksToExit(screen)) return { act: "enter", st };
-  if (promptEmpty(screen) && now - st.last > RESEND_MS) return { act: "exit", st: { ...st, last: now } };
-  return { st };
-}
-
-const PRESS = { exit: (t) => ["send", t, "/exit"], enter: (t) => ["keys", t, "enter"] };
-const CALL_MS = 30_000;
-const stepOf = (args) => {
-  if (args[0] === "keys" && args[2] === "enter") return "Enter";
-  if (args[0] === "keys" && args[2] === "ctrl+c") return "Ctrl+C";
-  if (args[0] === "send" && String(args[2] ?? "").startsWith("/exit")) return "/exit";
-  if (args[0] === "file") return "read";
-  return args[0];
+const WARNING = "Agents that keep running can still work and use resources.";
+const WAKE = "Wake reopens the same conversations and shows running agents without restarting them.";
+const close = () => closeOverlay(props()?.overlay);
+const wakeOrder = (wake) => ({ ...wake, wake: true, scope: wake.terminal ? "agent" : wake.tab ? "tab" : "project" });
+const line = (state) => (r) => {
+  const saved = state === "saved" || state === "wake" || r.outcome === "failed";
+  const text = r.outcome === "shown" ? "The pane is open." : r.unknown ? "Show pane"
+    : r.outcome === "resumed" ? "Conversation resumed" : r.outcome === "running" ? "Already running"
+    : r.ended ? "Stopped" : r.resume ? saved ? "Asleep" : "Exits and resumes on Wake" : saved ? "Still running" : "Keeps running";
+  return row({ name: r.name, detail: appName(r.app), meta: { text, tone: !r.resume && !r.outcome && !r.ended ? "yellow" : "dim" } });
 };
-const parsed = (r) => { try { return r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { return null; } };
-const host = async (cx, args) => {
-  const step = stepOf(args);
-  const result = await bounded(hc(args).then((value) => value, () => ({ rejected: true })), cx?.timer, CALL_MS);
-  if (result?.late) return { outcome: "unanswered", step };
-  if (result?.rejected || result?.code !== 0) return { outcome: "refused", step };
-  return { outcome: "ok", step, result };
-};
-const detail = (call) => `${call.step} ${call.outcome === "unanswered" ? "did not answer" : "was refused"}`;
-const said = (name, call) => `${name}'s ${detail(call)}`;
-const machineOf = (address) => (String(address).includes("/") ? String(address).split("/")[0] : null);
-
-// Claude's own record of a process: ~/.claude/sessions/<pid>.json, on the terminal's computer.
-async function sessionOf(cx, terminal, pid) {
-  const machine = machineOf(terminal), rel = [".claude", "sessions", `${pid}.json`];
-  const args = machine ? ["file", "read", "--on", machine, rel.join("/")] : ["file", "read", paths.join(home(), ...rel)];
-  return host(cx, args);
-}
-
-// Ends a Claude the way you would: its draft cleared, /exit, yes when it asks. Null once its shell is back, else why not.
-async function leave(cx, { terminal, pid, name }) {
-  const now = () => (typeof cx.now === "function" ? cx.now() : Date.now());
-  const sent = async (trace, args) => {
-    const call = await host(cx, args);
-    return { call, trace: [...trace, { step: stepOf(args), outcome: call.outcome }] };
-  };
-  const stop = (trace, call, words) => ({ trace, text: `${name}: ${words ?? detail(call)}`, detail: words ?? detail(call) });
-  const opened = await sent([], ["keys", terminal, "ctrl+c"]);
-  if (opened.call.outcome !== "ok") return stop(opened.trace, opened.call);
-  const look = async (st, trace) => {
-    await cx.sleep(TICK_MS);
-    const got = await host(cx, ["get", terminal, "--json"]);
-    if (got.outcome !== "ok") return stop(trace, got);
-    const record = parsed(got.result);
-    if (record == null) return stop(trace, got, "get could not be read");
-    const screen = await host(cx, ["read", terminal]);
-    if (screen.outcome !== "ok") return stop(trace, screen);
-    const step = exitStep(st, record, screen.result?.stdout ?? "", now());
-    if (step.done) return null;
-    if (step.unknown) return stop(trace, got, "get could not be read");
-    if (step.fail) return { trace, text: step.fail, detail: step.fail };
-    if (!step.act) return look(step.st ?? st, trace);
-    if (step.act === "enter") {
-      const again = await host(cx, ["get", terminal, "--json"]);
-      if (again.outcome !== "ok") return stop(trace, again);
-      const fresh = parsed(again.result);
-      if (fresh == null) return stop(trace, again, "get could not be read");
-      if (atPrompt(fresh)) return null;
-    }
-    const pressed = await sent(trace, PRESS[step.act](terminal));
-    if (pressed.call.outcome !== "ok") return stop(pressed.trace, pressed.call);
-    return look(step.st, pressed.trace);
-  };
-  return look({ pid, name, at: now(), sent: null, last: null }, opened.trace);
-}
 
 export default class Sleep extends View {
   init(_props, cx) {
     this.handle = focusOn(cx);
     const ask = props() ?? {};
-    this.order = ask.sleep ?? null;
-    this.space = spaces().find((s) => s.id === (ask.sleep ?? ask.wake)?.space) ?? spaces().find((s) => s.active) ?? null;
+    this.order = ask.sleep ?? wakeOrder(ask.wake ?? {});
+    this.space = spaces().find((s) => s.id === this.order.space);
     this.reads = null;
-    this.busy = null;
+    afterMount(cx, (next) => next.spawn((task) => this.read(task)));
+    cx.timer.every(300, (next) => this.receive(next));
+  }
+
+  async read(cx, order = this.order, confirm = false) {
+    const consent = confirm ? this.list() : [];
+    this.order = order;
+    this.reads = null;
     this.error = null;
-    if (ask.wake) this.wake(cx, ask.wake);
-    else if (this.order) cx.spawn(async (cx) => { await this.read(cx); if (this.order.scope !== "project") await this.sleep(cx); });
-  }
-
-  tabIds() {
-    const tabs = this.space?.tabs ?? [];
-    if (this.order?.scope === "project") return tabs.map((t) => t.id);
-    return [this.order?.tab ?? tabs.find((t) => t.active)?.id].filter(Boolean);
-  }
-
-  // Each terminal as it is now: a Claude with its conversation, anything else running, or a shell at rest.
-  async read(cx) {
-    const ids = this.tabIds(), only = this.order.scope === "agent" ? this.order.pane : null;
-    const mine = panes().filter((p) => p.terminal && ids.includes(p.tab) && (!only || p.pane === only));
-    const looked = await Promise.all(mine.map(async (p) => [p.terminal, await host(cx, ["get", p.terminal, "--json"])]));
-    const recs = new Map(looked.map(([terminal, got]) => [terminal, got.outcome === "ok" ? parsed(got.result) : null]));
-    const names = shared("kanso.names") ?? {};
-    this.reads = await Promise.all(mine.map(async (p) => {
-      const got = looked.find(([terminal]) => terminal === p.terminal)?.[1];
-      const record = got?.outcome === "ok" ? parsed(got.result) : null;
-      const x = record, fg = x?.foreground;
-      const claude = Boolean(fg?.pid) && isClaude(fg.argv);
-      const file = claude ? await sessionOf(cx, p.terminal, fg.pid) : null;
-      const ses = file?.outcome === "ok" ? parsed(file.result) : null;
-      const name = names[p.terminal] || x?.labels?.["kanso.name"] || ses?.name || x?.title || p.terminal;
-      const problem = got?.outcome !== "ok" ? said(p.terminal, got)
-        : record == null ? unreadable(p.terminal, "get")
-        : claude && file?.outcome !== "ok" ? said(name, file)
-        : claude && ses == null ? unreadable(name, "read")
-        : claude && (!isSessionId(ses?.sessionId) || ses.pid !== fg.pid) ? `${name}'s conversation was not found, so it could not wake on it`
-        : only && !claude ? "only a Claude agent can sleep on its own; this pane runs something else" : null;
-      return { terminal: p.terminal, name, pid: fg?.pid ?? null, argv: fg?.argv ?? null, cwd: fg?.cwd ?? p.cwd ?? null,
-        resume: claude && isSessionId(ses?.sessionId) ? ses.sessionId : null, running: Boolean(x) && !atPrompt(x), problem };
-    }));
-    const stop = sleepBlocker(recs) ?? this.reads.find((r) => r.problem)?.problem
-      ?? (this.reads.some((r) => r.resume) ? null : "nothing here keeps a conversation to wake on");
-    this.error = stop ? `It can't sleep now: ${stop}.` : null;
+    this.state = "loading";
     cx.notify();
-  }
-
-  async sleep(cx) {
-    if (this.busy || this.error || !this.reads) return;
-    const plan = sleepPlan(this.order.scope, this.space, this.tabIds(), this.reads, spaces());
-    const moving = [...plan.exits.map((r) => r.terminal), ...plan.interrupts];
-    setShared(SLEEP_FAILED, withoutTerminals(shared(SLEEP_FAILED), moving));
-    setShared(SLEEP_PENDING, { terminals: moving });
-    this.busy = "Going to sleep";
-    cx.notify();
-    const say = (why, terminals = moving) => {
-      if (!why.length) return false;
-      this.error = `It can't sleep: ${why.join("; ")}.`;
-      setShared(SLEEP_PENDING, null);
-      setShared(SLEEP_FAILED, { text: COULD_NOT_SLEEP, terminals });
-      return true;
-    };
     try {
-      const exits = await Promise.all(plan.exits.map(async (r) => ({ terminal: r.terminal, why: await exitOne(cx, r) })));
-      const failed = exits.filter((row) => row.why);
-      if (say(failed.map((row) => row.why), failed.map((row) => row.terminal))) return;
-      const stopped = (await Promise.all(plan.interrupts.map(async (t) => {
-        const outcome = await host(cx, ["interrupt", t]);
-        if (outcome.outcome === "ok") return null;
-        const name = this.reads.find((r) => r.terminal === t)?.name ?? t;
-        return { terminal: t, why: outcome.outcome === "refused" ? `${name} could not be stopped` : said(name, outcome) };
-      }))).filter(Boolean);
-      if (say(stopped.map((row) => row.why), stopped.map((row) => row.terminal))) return;
-      for (const [cmd, args] of plan.after) run(cmd, args);
-      setShared(SLEEP_PENDING, null);
-      setShared(SLEEP_FAILED, withoutTerminals(shared(SLEEP_FAILED), moving));
-      closeOverlay(props()?.overlay);
-    } finally {
-      if (shared(SLEEP_PENDING)) setShared(SLEEP_PENDING, null);
-      this.busy = null;
-      cx.notify();
+      const reviewOf = await review(cx, order);
+      this.signature = reviewOf.signature;
+      this.reads = reviewOf.rows;
+      const list = this.list();
+      this.state = !list.length ? "empty" : order.wake ? "wake" : "review";
+      if (this.state === "review" && order.scope === "agent" && !list[0].resume) {
+        if (reviewOf.siblings) this.state = "shared";
+        else this.order = { ...order, scope: "tab" };
+      }
+      if (order.wake && list.some((r) => r.ended)) this.state = "ended";
+      if (confirm && this.state === "wake") {
+        const matches = order.only.every((id) => list.some((r) => r.terminal === id && consent.some((a) => a.terminal === id && a.created === r.created && a.resume === r.resume && a.app === r.app)));
+        if (matches) this.submit(cx);
+        else this.state = "changed";
+      }
+    } catch (error) {
+      this.state = error.machine ? "offline" : error.changed ? "changed" : "failed";
+      this.machine = error.machine;
+      this.error = error.message;
     }
+    cx.notify();
   }
 
-  // A whole project wakes only its tabs that hold an asleep terminal: a tab you settled yourself stays away.
-  wake(cx, { tab, terminal }) {
-    if (this.busy) return;
-    const ps = panes(), terms = terminals(), term = new Map(terms.map((k) => [k.address, k]));
-    const asleepTabs = new Set(ps.filter((p) => asleepTerminal(term.get(p.terminal))).map((p) => p.tab));
-    const ids = tab ? [tab] : terminal ? [ps.find((p) => p.terminal === terminal)?.tab].filter(Boolean)
-      : (this.space?.tabs ?? []).map((t) => t.id).filter((id) => asleepTabs.has(id));
-    const plan = wakePlan(this.space, ids, terminal ?? null, ps, terms);
-    if (!plan.sessions.length && !plan.commands.some(([cmd]) => cmd === "tab.unsettle")) { this.error = "That is no longer asleep."; return; }
-    const waking = plan.sessions.map((session) => session.resume?.[1]).filter(Boolean);
-    setShared(SLEEP_WAKING, { terminals: waking });
-    this.busy = "Waking";
-    for (const [cmd, args] of plan.commands) run(cmd, args);
-    cx.spawn(async (task) => {
-      try {
-        const failed = (await Promise.all(plan.sessions.map((session) => wakeOne(task, session)))).filter(Boolean);
-        if (!failed.length) { closeOverlay(props()?.overlay); return; }
-        this.error = wakeFailure(failed);
-      } finally {
-        setShared(SLEEP_WAKING, withoutTerminals(shared(SLEEP_WAKING), waking));
-        this.busy = null;
-        task.notify();
-      }
-    });
+  list() { return (this.reads ?? []).filter((r) => this.order?.wake || r.running); }
+
+  job() { return { id: newId(), at: Date.now(), order: this.order, signature: this.signature, rows: this.reads }; }
+
+  submit(cx) {
+    if (this.pending || !this.list().length || !["review", "wake", "ended"].includes(this.state)) return;
+    const job = this.job();
+    if (!queueSleep(job)) {
+      this.state = "failed";
+      this.error = "Sleep or Wake is already in progress.";
+    } else {
+      this.pending = job.id;
+      this.state = this.order.wake ? "waking" : "sleeping";
+    }
+    cx.notify();
+  }
+
+  receive(cx) {
+    if (!this.pending) return;
+    const result = shared(RESULT);
+    if (result?.id !== this.pending) return;
+    this.pending = null;
+    this.state = result.state;
+    this.error = result.error;
+    this.machine = result.machine;
+    if (result.rows) this.reads = result.rows;
+    cx.notify();
+  }
+
+  screen() {
+    const list = this.list(), first = list[0], project = this.order?.scope === "project", single = this.order?.scope === "agent";
+    const name = first?.name, who = project ? this.space?.name || tilde(this.space?.folder) : single ? name : "this tab";
+    const state = this.state ?? (this.error ? "failed" : !this.reads ? "loading" : "review");
+    const read = (order, confirm = false) => (cx) => cx.spawn((task) => this.read(task, order, confirm));
+    const send = (cx) => this.submit(cx);
+    const panel = (title, note, primary, onPrimary, rows = [], secondary = "Close", onCancel = close) => ({ title, note, primary, onPrimary, rows, secondary, onCancel, state });
+    const ended = list.find((r) => r.ended);
+    const retry = read(this.order);
+    if (state === "loading") return panel("Checking agents…", null, null, null, [], "Cancel");
+    if (state === "empty") return this.order.wake ? panel("Wake", "That is no longer asleep.") : panel("Nothing to put away", `No agents are running in ${project ? "this project" : "this tab"}.`);
+    if (state === "changed") return panel("The session changed", this.order.wake ? "Review the agents again before waking them." : `Review the agents again before putting ${project ? "the project" : "the tab"} away. Nothing was stopped.`, "Review again", retry);
+    if (state === "offline") return panel(`${this.machine} is offline`, `Reconnect ${this.machine} to check which agents are still running. Nothing has been restarted.`, "Try again", retry);
+    if (state === "failed") return panel(this.order.wake ? "Wake" : "Sleep", this.error, "Review again", retry);
+    if (state === "shared") return panel(`Keep ${name} running`, `${name} can’t safely exit. Putting away the whole tab would also hide the other panes. ${name} can still work and use resources.`,
+      "Review tab", read({ ...this.order, scope: "tab", back: this.order }), list);
+    if (state === "sleeping" || state === "waking") return panel(state === "waking" ? `Waking ${who}…` : single ? `Putting ${name} to sleep…` : `Putting away ${who}…`, "You can close this window.");
+    if (state === "saved") {
+      const wake = { space: this.order.space, tab: this.order.tab, terminal: single ? first.terminal : null, only: list.map((r) => r.terminal) };
+      return panel(single ? `${who} is asleep` : project ? `${who} put away` : "Tab put away", null, "Wake", read(wakeOrder(wake), true), list);
+    }
+    if (state === "wake") return panel(`Wake ${who}?`, WAKE, "Wake", send, list, "Cancel");
+    if (state === "ended") return panel(`${ended.name} has stopped`, "The process ended while the tab was away. Wake can show the pane but can’t restore this conversation.", "Show pane", send);
+    if (state === "done" && first?.unknown && list.length === 1) return panel(name, "The pane is open.");
+    if (state === "done") return ended && list.length === 1 ? panel(ended.name, "The pane is open. No agent is running.")
+      : panel(project || single ? `${who} is back` : "Tab restored", null, null, null, list);
+    if (state === "partial") {
+      const failed = list.filter((r) => r.outcome === "failed"), r = failed[0], machine = machineOf(r.terminal);
+      const only = failed.map((f) => f.terminal);
+      return panel(failed.length === 1 ? "One conversation is still asleep" : `${failed.length} conversations are still asleep`,
+        r.prompt ? r.why : r.proof?.keep ? `Check ${r.name}’s connection and try again.` : `${r.name} couldn’t resume${machine ? ` on ${machine}` : ""}.${failed.length === 1 ? ` Try again for ${r.name} only.` : ""}`,
+        failed.length === 1 ? `Retry ${r.name}` : "Try again", read({ ...this.order, only }, true), list);
+    }
+    const keep = list.some((r) => !r.resume), put = !project && !single && keep;
+    const warning = put && list.length === 1 ? `${name} will stay open to keep this conversation. It can still work and use resources in the background.` : WARNING;
+    const back = this.order.back;
+    return panel(put ? "Put away this tab?" : `Sleep ${who}?`, keep ? warning : single ? "The pane stays open as a shell." : null,
+      put ? "Put away" : "Sleep", send, list, back ? "Back" : "Cancel", back ? read(back) : close);
   }
 
   render() {
-    const close = () => closeOverlay(props()?.overlay);
-    const scope = this.order?.scope ?? null;
-    const c = tokens(theme());
-    const shell = { focusHandle: this.handle, held: Boolean(this.busy), onCancel: close, secondary: scope === "project" && !this.error ? "Cancel" : "Close" };
-    if (!scope) return dialog("kanso-sleep", c, { ...shell, title: "Wake", notes: statusNotes(this) });
-    const project = this.space?.name ?? tilde(this.space?.folder);
-    const list = (this.reads ?? []).filter((r) => r.resume || r.running);
-    const others = [...new Set(list.filter((r) => !r.resume).map((r) => describe(r.argv)))];
-    // What keeps its conversation, by name; anything else that will stop, dimmed, by what it runs, its folder giving way first.
-    const line = (r) => (r.resume ? row({ name: r.name, meta: "keeps its conversation" }) : row({ name: describe(r.argv), detail: tilde(r.cwd), dimmed: true }));
+    const c = tokens(theme()), screen = this.screen();
     return dialog("kanso-sleep", c, {
-      ...shell,
-      title: scope === "project" ? `Sleep ${project}` : scope === "agent" ? "Sleep this agent" : "Sleep this tab",
-      body: [
-        this.reads === null && !this.error ? skeletonOf({ shape: "list row", count: 3 })("kanso-skeleton", c) : null,
-        list.length ? stack({ variant: "dialog list" }, list.map(line))("sl", c) : null,
-      ],
-      notes: [{ text: WHAT_SLEEPS[scope] ?? WHAT_SLEEPS.tab }, ...(others.length ? [{ text: `${others.join(", ")} will stop now.` }] : []), ...statusNotes(this)],
-      primary: scope === "project" ? "Sleep" : null,
-      state: this.busy ? "loading" : !this.reads || this.error ? "disabled" : "default",
-      onPrimary: (cx) => cx.spawn(async (cx) => this.sleep(cx)),
+      ...screen, focusHandle: this.handle, state: "default",
+      body: [screen.state === "loading" ? skeletonOf({ shape: "list row", count: 3 })("kanso-skeleton", c) : null,
+        screen.rows.length ? stack({ variant: "dialog list" }, screen.rows.map(line(screen.state)))("sl", c) : null],
+      notes: screen.note ? [{ text: screen.note, tone: screen.state === "failed" ? "error" : "dim" }] : [],
+      onKey: (e, cx) => {
+        if (e.key === "enter" && screen.onPrimary) { cx.stop_propagation(); screen.onPrimary(cx); }
+      },
     });
   }
 }

@@ -33,6 +33,7 @@ import { pieces, runs, shown, setPiece, STORE, choice } from "./pieces.js";
 import { reconcileSchedules, RUN_FAILURES } from "./schedules.js";
 import { reconcileResumes } from "./clock.js";
 import { noteFocus } from "./recent.js";
+import { watchSleep } from "./sleep-worker.js";
 
 const SCHEDULES_MS = 60_000;
 
@@ -176,6 +177,7 @@ export default class Tabs extends View {
       this.db = new Kdb(cx.timer);
       this.watchOpens(cx);
       this.watchSchedules(cx);
+      watchSleep(cx, this.db);
       // The bar is always on screen and the sidebar's footer may not be, so the bar polls for releases.
       this.updater = new Updater();
       this.updater.start(cx);
