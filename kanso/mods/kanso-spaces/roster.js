@@ -2,7 +2,7 @@
 import { agentLabel, THREAD_LABEL } from "./agents.js";
 import { NAME_LABEL } from "./marks.js";
 import { conversationOf } from "./kdb.js";
-import { RESUME_LABEL, asleepTerminal } from "./resume.js";
+import { RESUME_LABEL, asleepTerminal, awayOf } from "./resume.js";
 import { parseOr } from "./pure.js";
 
 export const conversationOfThread = (th) => conversationOf(th?.file);
@@ -40,15 +40,18 @@ export function seenNow(sp, ctx, threads, kept, nameFor, since = {}) {
 export function sleepingNow(sp, ps, terms, kept = new Map()) {
   const term = new Map(terms.map((k) => [k.address, k]));
   const tabOf = new Map(sp.flatMap((w) => (w.tabs ?? []).map((tb) => [tb.id, { w, tb }])));
-  const asleep = ps.filter((p) => tabOf.has(p.tab) && asleepTerminal(term.get(p.terminal)));
+  const asleep = ps.filter((p) => {
+    const tab = tabOf.get(p.tab)?.tb, k = term.get(p.terminal), mark = awayOf(k);
+    return tab && (asleepTerminal(k) || (mark?.keep && tab.settled) || mark?.sent);
+  });
   const rows = asleep.map((p) => {
     const k = term.get(p.terminal), { w, tb } = tabOf.get(p.tab), resume = k.labels[RESUME_LABEL], was = kept.get(resume);
-    const name = k.labels[NAME_LABEL] || was?.name || was?.title || "Claude";
+    const name = k.labels[NAME_LABEL] || awayOf(k)?.name || was?.name || was?.title || "Claude";
     return { address: `zz:${p.terminal}`, pane: null, tab: null, space: w.id, status: "asleep", labels: {}, pin: null, seq: 0, turn: 0,
       name, title: was?.title ?? null, program: was?.program ? parseOr(was.program) : null,
       asleep: { id: tb.settled ? tb.id : p.terminal, spaceName: w.name, tab: tb.settled ? tb.name || `Tab ${(tb.index ?? 0) + 1}` : name,
         n: tb.settled ? asleep.filter((x) => x.tab === p.tab).length : 1, saved: (tb.settled && tb.settled_at) || k.status_ms || null,
-        said: was?.said ?? null, resume, terminal: p.terminal, tabId: tb.id, settled: Boolean(tb.settled), space: w.id } };
+        said: was?.said ?? null, resume, ...(awayOf(k)?.keep ? { keep: true } : {}), terminal: p.terminal, tabId: tb.id, settled: Boolean(tb.settled), space: w.id } };
   });
   const tabs = new Set(asleep.filter((p) => tabOf.get(p.tab).tb.settled).map((p) => p.tab));
   return { rows, dozing: new Set([...asleep, ...ps.filter((p) => tabs.has(p.tab))].map((p) => p.terminal)) };

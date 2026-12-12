@@ -35,8 +35,9 @@ import { projectRow } from "./project-row.js";
 import { computerRow, computerTools } from "./computer-row.js";
 import { section } from "./section.js";
 import { asleep } from "./asleep.js";
+import { watchSleep } from "./sleep-worker.js";
 import { machineReaches, asleepLook, withPending, withoutWaking, FORGET_HELD, forgetHeld, holdForget } from "./row-states.js";
-import { SLEEP_PENDING, SLEEP_WAKING, SLEEP_FAILED, COULD_NOT_SLEEP, failedTerminals, withoutTerminals, RESUME_LABEL, asleepTerminal, resumeOf } from "./resume.js";
+import { SLEEP_PENDING, SLEEP_WAKING, SLEEP_FAILED, COULD_NOT_SLEEP, failedTerminals, withoutTerminals, RESUME_LABEL, clearSleep, awayOf, AWAY_LABEL, asleepTerminal, resumeOf } from "./resume.js";
 import { transcriptApi, projectDir } from "./platform-transcripts.js";
 import { RECENT, STARTING, keyOf, onceEach, heldBy, startingNow, listedOf, recordsOf, newestFirst, findsIn, resumeHint, openSpaceAt } from "./resume-list.js";
 import { agentHint } from "./conversation-at.js";
@@ -384,6 +385,7 @@ export default class Spaces extends RetryingView {
     // The first frame uses localStorage's copy; the database's answer replaces it when it comes.
     this.panel = new Panel(PREFS, this.leftNavStore());
     this.panelReady = false;
+    watchSleep(cx, this.db());
     this.sinceLeft = new SinceLeft(this.leftNavStore().kdb, (cx) => this.redraw(cx));
     this.prSeenAt = shared("kanso.pr.seen")?.at ?? 0;
     this.applyPrefs();
@@ -1945,8 +1947,13 @@ export default class Spaces extends RetryingView {
   }
 
   forgetAsleep(z) {
-    hc(["label", z.terminal, `${RESUME_LABEL}=`]).catch(() => {});
-    if (z.settled && z.tabId) run("tab.unsettle", { id: z.tabId });
+    const tab = z.settled && z.tabId;
+    const peers = new Set(tab ? panes().filter((p) => p.tab === tab && p.terminal !== z.terminal).map((p) => p.terminal) : []);
+    const marks = terminals().filter((k) => peers.has(k.address) && awayOf(k)?.keep);
+    const clear = marks.map((k) => hc(["label", k.address, `${AWAY_LABEL}=`]));
+    Promise.all([hc(clearSleep(z.terminal)), ...clear]).then((results) => {
+      if (tab && results.every((r) => r?.code === 0)) run("tab.unsettle", { id: tab });
+    }).catch(() => {});
   }
 
   // Asleep rows follow the awake ones, in the panes' order.
@@ -3106,7 +3113,7 @@ export default class Spaces extends RetryingView {
     return ctx.all
       .filter((a) => !a.address.includes("/") && (this.threads[a.address] || a.program?.agent || a.status))
       .map((a) => ({ a, th: shownThread(this.threads[a.address], this.termBy?.get(a.address), this.alive) }))
-      .concat(ctx.asleep.rows.filter((a) => a.asleep.resume).map((a) => ({ a, th: { title: a.title, said: a.asleep.said ?? a.asleep.saved, at: a.asleep.saved } })));
+      .concat(ctx.asleep.rows.filter((a) => !a.asleep.pending).map((a) => ({ a, th: { title: a.title, said: a.asleep.said ?? a.asleep.saved, at: a.asleep.saved } })));
   }
 
   agentsView(t, sp, ps, ctx) {
@@ -3469,7 +3476,7 @@ export default class Spaces extends RetryingView {
         { act: "wake", does: () => arrange({ wake: { space: z.space, terminal: z.terminal } }) },
         ...(z.n > 1 ? [{ act: "wake-all-in", of: [z.n, z.tab], does: () => wakeRow(z) }] : []),
       ] : []),
-      { act: "copy-conversation-id", does: (cx) => cx.write_to_clipboard?.(z.resume) },
+      ...(z.keep ? [] : [{ act: "copy-conversation-id", does: (cx) => cx.write_to_clipboard?.(z.resume) }]),
       { separator: true },
       { act: "forget", does: forget, keep: true, verb: "forget", armed },
       { act: "everything-asleep", does: () => run("kanso-spaces.asleep") },

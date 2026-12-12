@@ -1,47 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { arg, calls, find, texts } from "./helpers.mjs";
+import { arg, find, texts, storeShared } from "./helpers.mjs";
 import { loadSleep } from "./mod-fixtures.mjs";
 
-const sleep = async ({ order, busy = null, error = null, closed = [] } = {}) => {
+const reads = [{ terminal: "t1", name: "Vega", app: "codex", running: true, resume: "session" }];
+async function dialog(state, scope, rows = reads) {
+  const closed = [], store = {};
   const { Sleep } = await loadSleep({
-    props: () => ({ overlay: "sleep-overlay" }),
-    closeOverlay: (id) => closed.push(id),
+    props: () => ({ overlay: "sleep-overlay" }), closeOverlay: (id) => closed.push(id),
+    ...storeShared(store),
   });
-  const view = Object.assign(new Sleep(), {
-    handle: {}, order, busy, error, reads: [], space: { name: "App", folder: "/repo" },
-  });
-  return { view, closed };
-};
+  const view = Object.assign(new Sleep(), { handle: {}, order: { scope, wake: state === "wake" }, state,
+    reads: rows, space: { name: "Orchard", folder: "" } });
+  const key = (key) => arg(view.render(), "on_key_down")({ key, modifiers: {} }, { stop_propagation() {}, notify() {} });
+  const secondary = () => find(view.render(), (node) => node.tag === "kanso-sleep-secondary");
+  return { view, closed, store, key, secondary, shown: () => texts(view.render()).join(" ") };
+}
 
-const secondary = (el) => find(el, (node) => node.tag === "kanso-sleep-secondary");
-
-test("The Wake dialog and the agent and tab sleep dialogs show Close, and it closes the overlay", async () => {
-  for (const order of [null, { scope: "agent" }, { scope: "tab" }]) {
-    const { view, closed } = await sleep({ order });
-    const close = secondary(view.render());
-    assert.equal(arg(close, "accessibility_label"), "Close");
-    assert.equal(arg(close, "disabled") ?? false, false);
-    arg(close, "on_click")({}, { stop_propagation() {} });
-    assert.deepEqual(closed, ["sleep-overlay"]);
+test("Every scope asks for consent, Escape cancels and Enter queues just once", async () => {
+  for (const scope of ["agent", "tab", "project"]) {
+    const ask = await dialog("review", scope);
+    assert.match(ask.shown(), /Cancel Sleep/);
+    ask.key("escape");
+    assert.deepEqual(ask.closed, ["sleep-overlay"]);
+    assert.deepEqual(ask.store, {});
+    const go = await dialog("review", scope);
+    go.key("enter");
+    const job = go.view.pending;
+    assert.ok(job);
+    go.key("enter");
+    assert.equal(go.view.pending, job);
+    assert.match(go.shown(), /You can close this window/);
+    assert.equal(arg(go.secondary(), "accessibility_label"), "Close");
+    arg(go.secondary(), "on_click")({}, { stop_propagation() {} });
+    assert.deepEqual(go.closed, ["sleep-overlay"]);
+    assert.equal(go.store["kanso.sleep.request"].id, job);
   }
 });
 
-test("A project sleep shows Cancel beside Sleep, Close once it failed, and the button is disabled while busy", async () => {
-  const open = await sleep({ order: { scope: "project" } });
-  const drawn = open.view.render();
-  assert.ok(texts(drawn).includes("Cancel") && texts(drawn).includes("Sleep"));
-  assert.equal(texts(drawn).includes("Close"), false);
-  const failed = await sleep({ order: { scope: "project" }, error: "It can't sleep now: nothing here keeps a conversation to wake on." });
-  const close = secondary(failed.view.render());
-  assert.equal(arg(close, "accessibility_label"), "Close");
-  assert.equal(texts(failed.view.render()).includes("Cancel"), false);
-  arg(close, "on_click")({}, { stop_propagation() {} });
-  assert.deepEqual(failed.closed, ["sleep-overlay"]);
-  for (const order of [null, { scope: "agent" }, { scope: "tab" }, { scope: "project" }]) {
-    const held = await sleep({ order, busy: "Going to sleep" });
-    const button = secondary(held.view.render());
-    assert.equal(arg(button, "disabled"), true, order?.scope ?? "wake");
-    assert.equal(calls(button, "on_click").length, 0);
-  }
+test("Wake names running and stopped agents, progress, a partial retry, offline recovery and an ended pane", async () => {
+  const rows = [...reads, { terminal: "studio/t2", name: "Lyra", app: "pi" }];
+  const d = await dialog("wake", "project", rows);
+  assert.match(d.shown(), /Wake Orchard.*Asleep.*Still running.*without restarting them.*Cancel Wake/);
+  d.key("enter");
+  assert.match(d.shown(), /Waking Orchard.*Close/);
+  const set = (state, more = {}) => Object.assign(d.view, { state, ...more });
+  set("offline", { machine: "Studio" });
+  assert.match(d.shown(), /Studio is offline.*Try again/);
+  set("partial", { reads: [{ ...reads[0], outcome: "failed" }, { ...rows[1], outcome: "running" }] });
+  assert.match(d.shown(), /One conversation is still asleep.*Already running.*Retry Vega/);
+  set("ended", { reads: [{ ...rows[1], ended: true }] });
+  assert.match(d.shown(), /Lyra has stopped.*can’t restore.*Show pane/);
+  set("saved", { reads: rows });
+  assert.match(d.shown(), /Orchard put away.*Close Wake/);
+  set("changed");
+  assert.match(d.shown(), /The session changed.*Review again/);
+  set("empty");
+  assert.match(d.shown(), /no longer asleep/);
 });

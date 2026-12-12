@@ -172,13 +172,12 @@ test("Arrangements are kept in SQLite: saving under a name overwrites it, and th
   assert.deepEqual(Object.keys(all), [`:${HOME}/web`]);
 });
 
-test("Sleep refuses while an agent works or waits, and the conversation it keeps resumes with the options it may carry", async () => {
-  const { sleepBlocker } = await load("kanso-sleep/main.js", ["sleepBlocker"], { home: () => HOME });
+test("Sleep leaves busy agents running and keeps only supported options on resume", async () => {
+  const { idle } = await load("kanso-sleep/sleep-model.js", ["idle"]);
   const { resumeArgv } = await load("kanso-sleep/resume.js", ["resumeArgv"], { home: () => HOME });
   const { captureTab } = await load("kanso-arrange/tabkit.js", ["captureTab"], { home: () => HOME });
-  assert.equal(sleepBlocker(new Map([["t1", { status: { state: "done" } }], ["t2", { labels: { "kanso.name": "Cap" }, status: { state: "working" } }]])), "Cap is working");
-  assert.equal(sleepBlocker(new Map([["t1", { title: "tony", status: { state: "blocked" } }]])), "tony is waiting on you");
-  assert.equal(sleepBlocker(new Map([["t1", { status: { state: "idle" } }]])), null);
+  for (const state of ["working", "blocked"]) assert.equal(idle({ status: { state } }), false);
+  assert.equal(idle({ status: { state: "idle" } }), true);
   const cap = clone(captureTab(null, [{ pane: "a", terminal: "t1", cwd: "/w" }], new Map([["t1", { foreground: { argv: ["claude"], cwd: "/w", pid: 9 } }]]), new Map([["t1", { resume: "s1", name: "fury" }]])));
   assert.deepEqual(cap.cols[0].panes[0], { argv: ["claude"], cwd: "/w", resume: "s1", name: "fury" });
   assert.deepEqual(clone(resumeArgv(["claude", "--model", "opus", "--fork-session", "fix the login bug"], "s9")), ["claude", "--model", "opus", "--resume", "s9"], "no first prompt again, no fork");

@@ -82,11 +82,10 @@ const sleepView = async (reads, more = {}) => {
   return Object.assign(new Sleep(), { handle: {}, space: { name: "App", folder: "/repo" }, busy: null, error: null, order: { scope: "project" }, reads, ...more });
 };
 
-test("Sleep lists what keeps its conversation and what will only stop as kit rows in the dialog list", async () => {
-  const { c } = await kit();
+test("Sleep lists planned exits and running agents as kit rows in the dialog list", async () => {
   const sleep = await sleepView([
     { terminal: "t1", name: "checkout", resume: "id-1", running: true, argv: ["claude"], cwd: "/repo" },
-    { terminal: "t2", name: "t2", resume: null, running: true, argv: ["npm", "run", "dev"], cwd: "/home/me/web" },
+    { terminal: "t2", name: "Web", app: "npm", running: true },
     { terminal: "t3", name: "t3", resume: null, running: false, argv: null, cwd: "/repo" },
   ]);
   const el = sleep.render();
@@ -94,11 +93,10 @@ test("Sleep lists what keeps its conversation and what will only stop as kit row
   assert.ok(list, "the kit's dialog list");
   assert.equal(calls(list, "overflow_y_scrollbar").length, 0, "it shows every row");
   const [kept, stops] = ["sl-0", "sl-1"].map((id) => nodes(el).find((kid) => calls(kid, "id").some(([, own]) => own === id)));
-  assert.ok(texts(kept).includes("checkout") && texts(kept).includes("keeps its conversation"));
-  assert.ok(texts(stops).includes("npm run dev") && texts(stops).includes("~/web"));
-  assert.equal(arg(stops, "text_color"), c.muted, "what only stops is dimmed");
+  assert.ok(texts(kept).includes("checkout") && texts(kept).includes("Exits and resumes on Wake"));
+  assert.ok(texts(stops).includes("Web") && texts(stops).includes("Keeps running"));
   assert.equal(nodes(el).filter((kid) => calls(kid, "id").some(([, id]) => id === "sl-2")).length, 0, "a shell at rest is not listed");
-  assert.ok(texts(el).includes("npm run dev will stop now."));
+  assert.ok(texts(el).includes("Agents that keep running can still work and use resources."));
 });
 
 test("Sleep keeps its states: the skeleton while it reads, and no list when nothing runs", async () => {

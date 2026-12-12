@@ -62,17 +62,18 @@ const COMMON = [
   ...["limits-model.js", "clock-model.js", "clock.js", "limits.js"].map((file) => ({ source: `kanso/mods/kanso-strip/${file}`, copies: ["kanso-spaces", "kanso-tabs"].map((m) => `kanso/mods/${m}/${file}`) })),
   { source: "kanso/mods/kanso-menu/listkeys.js", copies: ["kanso/mods/open-with/listkeys.js", "kanso/mods/kanso-spaces/listkeys.js", "kanso/mods/kanso-arrange/listkeys.js", "kanso/mods/kanso-spend/listkeys.js"] },
   // Opening a tab from data: arrangements; Sleep reads a few of its words.
-  { source: "kanso/mods/kanso-arrange/tabkit.js", copies: ["kanso/mods/kanso-sleep/tabkit.js", "kanso/mods/kanso-spaces/tabkit.js"] },
+  { source: "kanso/mods/kanso-arrange/tabkit.js", copies: ["kanso/mods/kanso-sleep/tabkit.js", "kanso/mods/kanso-spaces/tabkit.js", "kanso/mods/kanso-tabs/tabkit.js"] },
   // Reading `ps`: the sidebar's tasks and liveness, the panel's ports.
   { source: "kanso/mods/kanso-spaces/procs.js", copies: ["kanso/mods/kanso-panel/procs.js", "kanso/mods/kanso-guard/procs.js"] },
+  ...["sleep-host.js", "sleep-worker.js", "sleep-store.js", "sleep-model.js"].map((file) => ({ source: `kanso/mods/kanso-sleep/${file}`, copies: ["kanso-spaces", "kanso-tabs"].map((mod) => `kanso/mods/${mod}/${file}`) })),
   // How a Claude Code command resumes a conversation: Sleep labels and wakes with it, Memory
   // recycles with it (under Node), and a tab opened fresh drops what it names.
-  { source: "kanso/mods/kanso-sleep/resume.js", copies: ["kanso/mods/kanso-guard/resume.js", "kanso/mods/kanso-arrange/resume.js", "kanso/mods/kanso-spaces/resume.js", "kanso/mods/kanso-menu/resume.js"] },
+  { source: "kanso/mods/kanso-sleep/resume.js", copies: ["kanso/mods/kanso-guard/resume.js", "kanso/mods/kanso-arrange/resume.js", "kanso/mods/kanso-spaces/resume.js", "kanso/mods/kanso-menu/resume.js", "kanso/mods/kanso-tabs/resume.js"] },
   { source: "kanso/mods/kanso-menu/recent.js", copies: ["kanso/mods/kanso-tabs/recent.js", "kanso/mods/kanso-spaces/recent.js"] },
   // The left nav's one database: the sidebar owns it, the panels read the same files.
   { source: "kanso/mods/kanso-spaces/since-left-model.js", copies: ["kanso/mods/kanso-panel/since-left-model.js"] },
   { source: "kanso/mods/kanso-spaces/since-left-store.js", copies: ["kanso/mods/kanso-panel/since-left-store.js"] },
-  { source: "kanso/mods/kanso-spaces/kdb.js", copies: ["kanso/mods/kanso-panel/kdb.js", "kanso/mods/kanso-tabs/kdb.js", "kanso/mods/kanso-spend/kdb.js"] },
+  { source: "kanso/mods/kanso-spaces/kdb.js", copies: ["kanso/mods/kanso-panel/kdb.js", "kanso/mods/kanso-tabs/kdb.js", "kanso/mods/kanso-spend/kdb.js", "kanso/mods/kanso-sleep/kdb.js"] },
   // Off is a saved row plus hc machine ls. Spend asks neither file from another mod.
   { source: "kanso/mods/kanso-computers/sign-in.js", copies: ["kanso/mods/kanso-spaces/sign-in.js"] },
   { source: "kanso/mods/kanso-computers/lan-route.js", copies: ["kanso/mods/kanso-spaces/lan-route.js"] },

@@ -46,37 +46,14 @@ test("Sleep pressed moves the row at once, and the screen does not keep that fac
 });
 
 const remembered = (store) => ({ shared: (key) => store[key] ?? null, setShared: (key, value) => { store[key] = value; } });
-const agentSleep = async (store, hc) => {
-  const { Sleep } = await load("kanso-sleep/main.js", ["Sleep"], {
-    home: () => "/home/me", hc, props: () => ({}), run: () => {}, closeOverlay: () => {},
-    spaces: () => [{ id: "sp1", active: true, tabs: [{ id: "a", active: true }] }],
-    ...remembered(store),
-  });
-  const view = new Sleep();
-  view.order = { scope: "agent" };
-  view.space = { id: "sp1", tabs: [{ id: "a", active: true }] };
-  view.reads = [{ terminal: "t1", name: "Ada", resume: "00000000-0000-4000-8000-000000000001", running: true }];
-  return view;
-};
-
-test("a sleep that fails publishes could not sleep for those terminals and clears the move", async () => {
-  const store = {};
-  const view = await agentSleep(store, async () => ({ code: 1 }));
-  await view.sleep({ notify() {}, sleep: async () => {} });
-  assert.match(view.error, /can't sleep/);
-  assert.equal(store[SLEEP_PENDING], null);
-  assert.equal(store[SLEEP_FAILED].text, COULD_NOT_SLEEP);
-  assert.equal(JSON.stringify(store[SLEEP_FAILED].terminals), JSON.stringify(["t1"]));
-});
-
-test("a second Sleep after a failure moves that terminal again", async () => {
+test("a second Sleep after a failure moves only that terminal again", async () => {
   const store = { [SLEEP_FAILED]: { text: COULD_NOT_SLEEP, terminals: ["t1", "t9"] } };
-  const seen = [];
-  const view = await agentSleep(store, async () => { seen.push(JSON.parse(JSON.stringify(store))); return { code: 1 }; });
-  await view.sleep({ notify() {}, sleep: async () => {} });
-  assert.equal(JSON.stringify(seen[0][SLEEP_PENDING].terminals), JSON.stringify(["t1"]));
-  assert.equal(failedTerminals(seen[0][SLEEP_FAILED]).includes("t1"), false);
-  assert.equal(failedTerminals(seen[0][SLEEP_FAILED]).includes("t9"), true);
+  const { queueSleep } = await load("kanso-sleep/sleep-worker.js", ["queueSleep"], remembered(store));
+  const job = { id: "one", order: { scope: "agent" }, rows: [{ terminal: "t1", running: true }] };
+  assert.equal(queueSleep(job), true);
+  assert.equal(queueSleep(job), false);
+  assert.deepEqual([...store[SLEEP_PENDING].terminals], ["t1"]);
+  assert.deepEqual([...failedTerminals(store[SLEEP_FAILED])], ["t9"]);
 });
 
 test("a failed sleep shows on the ordinary project row, and one Forget press arms that sidebar row", async () => {
