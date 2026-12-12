@@ -5,10 +5,17 @@ export const JOB = "kanso.sleep.request";
 export const RESULT = "kanso.sleep.result";
 export const machineOf = (address) => address.includes("/") ? address.split("/")[0] : null;
 export const appName = (app) => app === "pi" ? "Pi" : app === "codex" ? "Codex" : app === "claude" ? "Claude Code" : "Custom agent";
-export const idle = (x) => ["idle", "done"].includes(x.status?.state);
+export const idle = (x) => x.status?.state === "idle";
 export const shellOf = (x) => ["bash", "zsh", "sh", "fish"].includes(base(x?.argv?.[0])) && x.argv.length === 1;
 export const atPrompt = (x) => Boolean(x?.pid) && x.foreground?.pid === x.pid && shellOf(x)
   && shellOf(x.foreground) && base(x.argv[0]) === base(x.foreground.argv[0]);
+export function blankShell(screen) {
+  if (!screen?.complete || screen.how !== "screen" || typeof screen.text !== "string") return false;
+  const lines = screen.text.trimEnd().split(/\r?\n/), prompt = lines.at(-1);
+  if (lines.slice(-3, -1).some((l) => /^(?:>|\.\.\.|quote>|dquote>|heredoc>|\$ |% |.*\ue0b0 .+\S$)/.test(l))) return false;
+  return /^(?:[\w.-]+@[\w.-]+:[\w.~/-]+)?[$%]$/.test(prompt)
+    || /^\ue0b6[^\ue0b0\r\n]+(?:\ue0b0[^\ue0b0\r\n]*){2,12}\ue0b0$/.test(prompt);
+}
 export const commandStamp = (x) => {
   const words = JSON.stringify([x.argv, x.foreground?.argv, x.foreground?.cwd]);
   return [...words].reduce((sum, ch) => Math.imul(sum ^ ch.charCodeAt(0), 16777619), 2166136261);

@@ -51,7 +51,7 @@ export default class Sleep extends View {
       }
       if (order.wake && list.some((r) => r.ended)) this.state = "ended";
       if (confirm && this.state === "wake") {
-        const matches = list.length === order.only.length && list.every((r) => consent.some((a) => a.terminal === r.terminal && a.created === r.created && a.resume === r.resume && a.app === r.app));
+        const matches = order.only.every((id) => list.some((r) => r.terminal === id && consent.some((a) => a.terminal === id && a.created === r.created && a.resume === r.resume && a.app === r.app)));
         if (matches) this.submit(cx);
         else this.state = "changed";
       }
@@ -121,7 +121,7 @@ export default class Sleep extends View {
       const failed = list.filter((r) => r.outcome === "failed"), r = failed[0], machine = machineOf(r.terminal);
       const only = failed.map((f) => f.terminal);
       return panel(failed.length === 1 ? "One conversation is still asleep" : `${failed.length} conversations are still asleep`,
-        `${r.name} couldn’t resume${machine ? ` on ${machine}` : ""}.${failed.length === 1 ? ` Try again for ${r.name} only.` : ""}`,
+        r.prompt ? r.why : r.proof?.keep ? `Check ${r.name}’s connection and try again.` : `${r.name} couldn’t resume${machine ? ` on ${machine}` : ""}.${failed.length === 1 ? ` Try again for ${r.name} only.` : ""}`,
         failed.length === 1 ? `Retry ${r.name}` : "Try again", read({ ...this.order, only }, true), list);
     }
     const keep = list.some((r) => !r.resume), put = !project && !single && keep;

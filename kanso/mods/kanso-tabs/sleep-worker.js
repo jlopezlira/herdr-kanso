@@ -1,6 +1,6 @@
 import { run, spaces, shared, setShared } from "herdr";
-import { bounded, tryOrAsync, retry } from "./pure.js";
-import { JOB, RESULT, atPrompt, commandStamp, sameRow, hideCommands, showCommands, resumeCommand, idle } from "./sleep-model.js";
+import { bounded, tryOrAsync, retry, parseOr } from "./pure.js";
+import { JOB, RESULT, atPrompt, blankShell, commandStamp, sameRow, hideCommands, showCommands, resumeCommand, idle } from "./sleep-model.js";
 import { changed, call, record, proofOf, inspect, layoutOf, review, canResume } from "./sleep-host.js";
 import { withClaim } from "./sleep-store.js";
 import { newId } from "./kdb.js";
@@ -36,7 +36,7 @@ async function exitOne(cx, job, row) {
     const x = await record(cx, terminal);
     verifyLayout(job);
     if (!sameMark(x, mark) || !original(x, row) || !idle(x) || x.foreground?.pid !== row.pid || commandStamp(x) !== row.command || x.turn !== row.turn || x.status_ms !== row.stamp) throw changed();
-    await call(cx, ["send", terminal, fresh.proof.exit]);
+    await call(cx, ["send", terminal, fresh.proof.exit, "--if", "idle"]);
   } catch (error) {
     if (!error.uncertain) await removeMark(cx, row, mark);
     throw error;
@@ -89,6 +89,13 @@ async function resumed(cx, row, mark) {
   return true;
 }
 
+async function shellReady(cx, row, mark) {
+  const screen = parseOr(await call(cx, ["read", row.terminal, "--json"]));
+  const fresh = await record(cx, row.terminal);
+  if (!original(fresh, row) || !atPrompt(fresh) || !sameMark(fresh, mark) || commandStamp(fresh) !== row.command) throw changed();
+  if (fresh.status !== null || !blankShell(screen)) throw { prompt: true, message: `Check ${row.name}’s shell. Leave the prompt empty and try again.` };
+}
+
 async function wakeOne(cx, job, row) {
   const { proof, terminal } = row;
   if (proof.keep) {
@@ -104,15 +111,16 @@ async function wakeOne(cx, job, row) {
     const ready = await bounded(canResume(cx, terminal, x, proof), cx.timer);
     if (ready !== true || !original(x, row) || x.labels?.[RESUME_LABEL] !== row.resume || (!proof.legacy && !sameMark(x, proof))) throw changed();
     await call(cx, labelled(terminal, sent));
-    const fresh = await record(cx, terminal);
-    verifyLayout(job);
-    if (!original(fresh, row) || !atPrompt(fresh) || !sameMark(fresh, sent) || commandStamp(fresh) !== row.command) {
-      if (original(fresh, row) && sameMark(fresh, sent)) await call(cx, labelled(terminal, proof));
-      throw changed();
+    try {
+      await shellReady(cx, row, sent);
+      verifyLayout(job);
+      await call(cx, ["send", terminal, resumeCommand(proof)]);
     }
-    try { await call(cx, ["send", terminal, resumeCommand(proof)]); }
     catch (error) {
-      if (!error.uncertain) await call(cx, labelled(terminal, proof));
+      if (!error.uncertain) {
+        const fresh = await record(cx, terminal);
+        if (original(fresh, row) && sameMark(fresh, sent)) await call(cx, labelled(terminal, proof));
+      }
       throw error;
     }
   }
@@ -122,9 +130,10 @@ async function wakeOne(cx, job, row) {
 
 async function wake(cx, job, rows) {
   const results = await Promise.allSettled(rows.map((row) => wakeOne(cx, job, row)));
-  const outcomes = rows.map((r, i) => ({ ...r, outcome: results[i].value ?? "failed", why: results[i].reason?.message }));
+  const outcomes = rows.map((r, i) => ({ ...r, outcome: results[i].value ?? "failed", why: results[i].reason?.message, prompt: results[i].reason?.prompt }));
   const failed = outcomes.filter((r) => r.outcome === "failed");
-  const ids = unique(outcomes.filter((r) => r.outcome !== "failed").map((r) => r.tab));
+  const hidden = new Set(failed.filter((r) => r.proof.keep).map((r) => r.tab));
+  const ids = unique(outcomes.filter((r) => (r.outcome !== "failed" || r.prompt) && !hidden.has(r.tab)).map((r) => r.tab));
   if (ids.length) commands(cx, showCommands(layoutOf(job.order).space, ids));
   return { state: failed.length ? "partial" : "done", rows: outcomes };
 }

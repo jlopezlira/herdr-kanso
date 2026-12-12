@@ -96,17 +96,18 @@ export function layoutOf(order) {
   const tabs = space.tabs.filter((t) => (!target || t.id === target) && (order.wake || !t.settled));
   const all = panes().filter((p) => tabs.some((t) => t.id === p.tab));
   const known = new Map(terminals().map((k) => [k.address, k]));
+  const selected = (p) => order.only ? order.only.includes(p.terminal) : !order.terminal || order.terminal === p.terminal;
+  const showing = new Set(all.filter(selected).map((p) => p.tab));
   const mine = all.filter((p) => {
-    if (!p.terminal || (order.only && !order.only.includes(p.terminal))) return false;
+    if (!p.terminal) return false;
     if (!order.wake) return order.scope !== "agent" || (order.pane && p.pane === order.pane);
-    if (order.terminal && order.terminal !== p.terminal) return false;
     const k = known.get(p.terminal), mark = awayOf(k);
     const settled = tabs.some((t) => t.id === p.tab && t.settled);
     if (order.scope === "project" && settled && mark?.whole === false) return false;
-    return asleepTerminal(k) || mark?.sent || (mark?.keep && settled);
+    return (selected(p) && (asleepTerminal(k) || mark?.sent)) || (mark?.keep && settled && showing.has(p.tab));
   });
   const signature = JSON.stringify([tabs.map((t) => [t.id, Boolean(t.settled)]), all.map((p) => [p.tab, p.pane, p.terminal])]);
-  return { space, mine, signature, siblings: all.length > 1 };
+  return { space, mine: mine.toSorted((a, b) => Number(selected(b)) - Number(selected(a))), signature, siblings: all.length > 1 };
 }
 
 export async function inspect(cx, p, wake = false) {

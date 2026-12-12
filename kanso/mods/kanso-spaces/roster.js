@@ -51,7 +51,7 @@ export function sleepingNow(sp, ps, terms, kept = new Map()) {
       name, title: was?.title ?? null, program: was?.program ? parseOr(was.program) : null,
       asleep: { id: tb.settled ? tb.id : p.terminal, spaceName: w.name, tab: tb.settled ? tb.name || `Tab ${(tb.index ?? 0) + 1}` : name,
         n: tb.settled ? asleep.filter((x) => x.tab === p.tab).length : 1, saved: (tb.settled && tb.settled_at) || k.status_ms || null,
-        said: was?.said ?? null, resume, terminal: p.terminal, tabId: tb.id, settled: Boolean(tb.settled), space: w.id } };
+        said: was?.said ?? null, resume, ...(awayOf(k)?.keep ? { keep: true } : {}), terminal: p.terminal, tabId: tb.id, settled: Boolean(tb.settled), space: w.id } };
   });
   const tabs = new Set(asleep.filter((p) => tabOf.get(p.tab).tb.settled).map((p) => p.tab));
   return { rows, dozing: new Set([...asleep, ...ps.filter((p) => tabs.has(p.tab))].map((p) => p.terminal)) };

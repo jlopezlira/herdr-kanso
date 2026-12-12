@@ -47,13 +47,13 @@ const sleeps = async (app = "claude", { on = null, order = agent, ...options } =
     if (override) return override;
     if (address !== terminal) return failure("wrong terminal");
     if (cmd === "get") return body(x);
-    if (cmd === "read") return success(state.prompt);
+    if (cmd === "read") return text === "--json" ? body({ complete: true, how: "screen", text: state.shellPrompt ?? "$ " }) : success(state.prompt);
     if (cmd === "label") for (const pair of args.slice(2)) {
       const i = pair.indexOf("=");
       x.labels[pair.slice(0, i)] = pair.slice(i + 1);
     }
     if (cmd === "send") {
-      if (text.startsWith("/")) x.foreground = { pid: 1, argv: ["zsh"], cwd };
+      if (text.startsWith("/")) { x.foreground = { pid: 1, argv: ["zsh"], cwd }; x.status = null; }
       else x.foreground = { pid: 12, argv: text.split(" "), cwd };
     }
     return success("");
@@ -79,7 +79,7 @@ for (const app of ["claude", "pi", "codex"]) {
     assert.deepEqual(s.runs, []);
     assert.equal((await s.wake()).state, "done");
     const back = app === "pi" ? `pi --session ${s.state.files[0]}` : `${app} --model large ${app === "claude" ? "--resume" : "resume"} ${id}`;
-    assert.deepEqual(sent(s.calls), [["send", s.terminal, app === "pi" ? "/quit" : "/exit"], ["send", s.terminal, back]]);
+    assert.deepEqual(sent(s.calls), [["send", s.terminal, app === "pi" ? "/quit" : "/exit", "--if", "idle"], ["send", s.terminal, back]]);
     assert.ok(s.routes.length && s.routes.every((on) => on === s.space.machine));
     assert.equal(s.x.labels["kanso.resume"], "");
   });
@@ -114,7 +114,7 @@ test("Busy work, drafts, prompt lookalikes, pickers, unsupported command lines a
       assert.match(s.ui(), /Keeps running/, prompt);
     }
     s.state.prompt = screen[app];
-    for (const state of ["working", "blocked", "unknown"]) {
+    for (const state of ["working", "blocked", "unknown", "done"]) {
       s.x.status.state = state;
       await keepsRunning(s);
     }
@@ -246,7 +246,7 @@ test("A durable remote worker exits a verified Codex and Wake checks the same co
   await s.read({ ...agent, wake: true, terminal: s.terminal });
   await go();
   assert.match(s.ui(), /Rey is back.*Conversation resumed/);
-  assert.deepEqual(sent(s.calls), [["send", "studio/t1", "/exit"], ["send", "studio/t1", "codex --model large resume " + id]]);
+  assert.deepEqual(sent(s.calls), [["send", "studio/t1", "/exit", "--if", "idle"], ["send", "studio/t1", "codex --model large resume " + id]]);
   assert.deepEqual(routes, ["studio", "studio"]);
   assert.equal((await db.read("SELECT id FROM sleep_jobs WHERE state='finished'")).length, 2);
   assert.equal(s.x.labels["kanso.resume"], "");
@@ -291,10 +291,33 @@ test("Mixed Wake shows a remote running agent once and retries just the refused 
 test("Old Claude labels still wake, but an agent replacing its shell at the same PID never receives the command", async () => {
   const s = await sleeps();
   s.x.labels["kanso.resume"] = id;
+  s.x.status = null;
   s.x.foreground = { pid: 1, argv: ["pi"] };
   await s.wake();
   assert.deepEqual(sent(s.calls), []);
   s.x.foreground = { pid: 1, argv: ["zsh"] };
   assert.equal((await s.wake()).state, "done");
   assert.deepEqual(sent(s.calls), [["send", "t1", "claude --resume " + id]]);
+});
+
+test("Wake refuses drafts, continuations, unknown or busy prompts; a silent zsh at its empty prompt resumes", async () => {
+  const s = await sleeps();
+  await s.perform();
+  s.x.argv = ["/usr/bin/zsh"];
+  s.x.foreground.argv = ["/usr/bin/zsh"];
+  const bar = "\ue0b6work \ue0b0 /src \ue0b0 main \ue0b0";
+  for (const prompt of ["$ echo hi", "$ echo\n> more", "$ unfinished\n$ ", "unrecognized $", "?", bar + " echo", ""]) {
+    s.state.shellPrompt = prompt;
+    const result = await s.wake();
+    assert.equal(result.state, "partial");
+    assert.match(result.rows[0].why, /Leave the prompt empty/);
+  }
+  s.state.shellPrompt = bar;
+  s.x.status = { state: "working" };
+  assert.equal((await s.wake()).state, "partial");
+  assert.equal(sent(s.calls).length, 1);
+  s.x.status = null;
+  const resumed = await s.wake();
+  assert.equal(resumed.state, "done");
+  assert.equal(sent(s.calls).length, 2);
 });

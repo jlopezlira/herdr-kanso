@@ -9,6 +9,7 @@ const pi = { state: "live", address: "t1", created_ms: 12, argv: ["zsh"], pid: 1
 const custom = { ...pi, address: "studio/t2", title: "Atlas", foreground: { pid: 3, argv: ["custom"] } };
 const cx = { notify() {}, sleep: async () => {}, timer: { after() {} } };
 const get = (x) => success(JSON.stringify(x));
+const sleepWorker = (host) => load("kanso-sleep/sleep-worker.js", ["executeSleep"], host);
 const tab = { scope: "tab", space: "s", tab: "a" };
 async function fixture(terms, order = tab) {
   const calls = [], commands = [], store = {};
@@ -49,7 +50,7 @@ test("A mixed local and remote project never interrupts unverified agents or cla
   const terms = clone([pi, custom]);
   const app = await fixture(terms, { scope: "project", space: "s" });
   assert.match(app.drawn(), /Sleep Orchard[?].*Lyra.*Atlas.*use resources/);
-  const { executeSleep } = await load("kanso-sleep/sleep-worker.js", ["executeSleep"], app.host);
+  const { executeSleep } = await sleepWorker(app.host);
   const result = await executeSleep(cx, app.view.job());
   assert.equal(result.state, "saved");
   assert.deepEqual(clone(app.commands), [["tab.settle", { id: "a" }]]);
@@ -130,24 +131,33 @@ test("Remote orders use their own database only while requested, and a failed wo
   assert.equal(app.commands.length, 0);
 });
 
+async function putAway(terms) {
+  const app = await fixture(terms);
+  await (await sleepWorker(app.host)).executeSleep(cx, app.view.job());
+  return app;
+}
+
+async function openWake(host, space, order) {
+  const { Sleep } = await loadSleep(host);
+  const view = Object.assign(new Sleep(), { space, order });
+  await view.read(cx);
+  return view;
+}
+
 test("An unavailable machine stays put and an ended agent offers only Show pane", async () => {
   const terms = clone([custom]);
-  const app = await fixture(terms);
-  const { executeSleep } = await load("kanso-sleep/sleep-worker.js", ["executeSleep"], app.host);
-  await executeSleep(cx, app.view.job());
+  const app = await putAway(terms);
   const away = { ...sp, tabs: [{ id: "a", settled: true }] };
   const order = { space: "s", scope: "tab", tab: "a", wake: true };
   const state = { offline: true };
   const host = { ...app.host, spaces: () => [away], hc: async (args) => state.offline ? { code: 1 } : app.host.hc(args) };
-  const { Sleep } = await loadSleep(host);
-  const wake = Object.assign(new Sleep(), { space: away, order });
-  await wake.read(cx);
+  const wake = await openWake(host, away, order);
   assert.match(texts(wake.render()).join(" "), /studio is offline.*Try again/);
   state.offline = false;
   terms[0].foreground = { pid: 1, argv: ["zsh"] };
   await wake.read(cx);
   assert.match(texts(wake.render()).join(" "), /Atlas has stopped.*Show pane/);
-  const worker = await load("kanso-sleep/sleep-worker.js", ["executeSleep"], host);
+  const worker = await sleepWorker(host);
   const result = await worker.executeSleep(cx, wake.job());
   assert.equal(result.rows[0].outcome, "ended");
   assert.ok(app.calls.every(([cmd]) => ["get", "label"].includes(cmd)));
@@ -223,4 +233,31 @@ test("A finished mixed order reconciles both computers in pane order and never r
 test("A Pi launched directly rather than under a shell is running, not an empty tab", async () => {
   const app = await fixture([{ ...pi, pid: 2, argv: ["env", "pi"] }]);
   assert.match(app.drawn(), /Lyra.*Pi.*Keeps running/);
+});
+
+test("One-row Wake clears every running sibling before showing the tab, never waking an unrelated sleeping conversation", async () => {
+  for (const fail of [false, true]) {
+    const terms = clone([pi, custom]);
+    const app = await putAway(terms);
+    const saved = "00000000-0000-4000-8000-000000000099";
+    terms.push({ address: "t3", state: "live", program: { shell: true }, labels: { "kanso.resume": saved } });
+    const away = { ...sp, tabs: [{ id: "a", settled: true }] };
+    const host = { ...app.host, spaces: () => [away], hc: async (args) => fail && args[0] === "label" && args[1] === "studio/t2" ? { code: 1 } : app.host.hc(args) };
+    const order = { space: "s", scope: "agent", terminal: "t1", wake: true };
+    const wake = await openWake(host, away, order);
+    const run = await sleepWorker(host);
+    const outcome = await run.executeSleep(cx, wake.job());
+    assert.equal(outcome.state, fail ? "partial" : "done");
+    assert.equal(app.commands.some(([cmd]) => cmd === "tab.unsettle"), !fail);
+    if (fail) {
+      const retry = { ...host, hc: app.host.hc };
+      const view = await openWake(retry, away, { ...order, only: ["studio/t2"] });
+      assert.equal((await (await sleepWorker(retry)).executeSleep(cx, view.job())).state, "done");
+    }
+    const { sleepingNow } = await loadSleepingNow();
+    const settledAgain = sleepingNow([away], host.panes(), terms);
+    assert.deepEqual(clone(settledAgain.rows.map((r) => r.asleep.terminal)), ["t3"]);
+    assert.equal(terms[2].labels["kanso.resume"], saved);
+    assert.ok(app.calls.every((args) => args[1] !== "t3"));
+  }
 });
