@@ -261,3 +261,43 @@ test("One-row Wake clears every running sibling before showing the tab, never wa
     assert.ok(app.calls.every((args) => args[1] !== "t3"));
   }
 });
+
+test("A reported agent without a foreground PID survives mark, roster and Wake without a process claim", async () => {
+  const terms = clone([{ ...pi, foreground: null, status: { state: "idle", app: "pi" } }]);
+  const app = await fixture(terms);
+  assert.match(app.drawn(), /Lyra.*Pi.*Keeps running.*use resources/);
+  const { executeSleep } = await sleepWorker(app.host);
+  assert.equal((await executeSleep(cx, app.view.job())).state, "saved");
+  const { awayOf } = await load("kanso-sleep/resume.js", ["awayOf"]);
+  const mark = awayOf(terms[0]);
+  assert.equal(mark.keep, true);
+  assert.equal(mark.pid, undefined);
+  const away = { ...sp, tabs: [{ id: "a", settled: true }] };
+  const { sleepingNow } = await loadSleepingNow();
+  assert.equal(sleepingNow([away], app.host.panes(), terms).rows[0].asleep.keep, true);
+  const host = { ...app.host, spaces: () => [away] };
+  terms[0].status = null;
+  const view = await openWake(host, away, { ...tab, wake: true });
+  assert.doesNotMatch(texts(view.render()).join(" "), /Still running|stopped|Already running/);
+  const opened = await (await sleepWorker(host)).executeSleep(cx, view.job());
+  assert.equal(opened.rows[0].outcome, "shown");
+  assert.equal(awayOf(terms[0]), null);
+  assert.equal(app.commands.filter(([cmd]) => cmd === "tab.unsettle").length, 1);
+  assert.ok(app.calls.every(([cmd]) => ["get", "label"].includes(cmd)));
+});
+
+test("Missing or unreadable signals and ordinary shells are not agents; a reviewed PID cannot disappear", async () => {
+  for (const foreground of [null, { pid: 1, argv: ["zsh"] }]) {
+    const app = await fixture([{ ...pi, foreground, status: null }]);
+    assert.equal(app.view.state, "empty");
+  }
+  const unreadable = await fixture([{ ...pi, state: null, foreground: null }]);
+  assert.equal(unreadable.view.state, "failed");
+  const terms = clone([pi]);
+  const app = await fixture(terms);
+  terms[0].foreground = null;
+  const result = await (await sleepWorker(app.host)).executeSleep(cx, app.view.job());
+  assert.equal(result.state, "changed");
+  assert.ok(app.calls.every(([cmd]) => cmd === "get"));
+  assert.equal(app.commands.length, 0);
+});

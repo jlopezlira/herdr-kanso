@@ -68,6 +68,6 @@ export function showCommands(space, ids) {
 
 export function sameRow(a, b) {
   const identity = (r) => [r.terminal, r.tab, r.pane, r.created, r.shell, r.pid, r.app, r.running, r.resume, r.status, r.turn, r.stamp,
-    r.command, r.ended, r.proof?.id, r.proof?.file, r.proof?.cwd, r.proof?.options, r.proof?.idleSince, r.proof?.exit, r.mark];
+    r.command, r.ended, r.unknown, r.proof?.id, r.proof?.file, r.proof?.cwd, r.proof?.options, r.proof?.idleSince, r.proof?.exit, r.mark];
   return b && JSON.stringify(identity(a)) === JSON.stringify(identity(b)) && (a.start === b.start || (a.start && b.start && Math.abs(a.start - b.start) < 1500));
 }

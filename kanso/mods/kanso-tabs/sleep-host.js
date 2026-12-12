@@ -112,19 +112,22 @@ export function layoutOf(order) {
 
 export async function inspect(cx, p, wake = false) {
   const { terminal, pane, tab } = p, x = await record(cx, terminal), fg = x.foreground;
-  const app = base(fg?.argv?.[0]), running = x.state === "live" && Boolean(fg?.pid) && !atPrompt(x);
+  const reported = ["idle", "working", "done", "blocked", "error"].includes(x.status?.state);
+  const app = base(fg?.argv?.[0] ?? x.status?.app);
+  const running = x.state === "live" && !atPrompt(x) && (Boolean(fg?.pid) || reported);
   const name = shared("kanso.names")?.[terminal] || x.labels?.["kanso.name"] || x.labels?.["kanso.thread"] || x.name || x.title || terminal;
   const row = { terminal, tab, pane, app, name, running, command: commandStamp(x), pid: fg?.pid, shell: x.pid, created: x.created_ms,
     status: x.status?.state, turn: x.turn, stamp: x.status_ms, mark: x.labels?.[AWAY_LABEL] || null };
   const id = x.labels?.[RESUME_LABEL];
   const proof = !wake && running ? await proofOf(cx, x, terminal) : null;
-  const identity = running && !proof ? await bounded(tryOrAsync(async () => (await serviceOn(processApi, machineOf(terminal))).identity(fg.pid)), cx.timer) : null;
+  const identity = running && fg?.pid && !proof ? await bounded(tryOrAsync(async () => (await serviceOn(processApi, machineOf(terminal))).identity(fg.pid)), cx.timer) : null;
   const start = Number.isFinite(identity?.start) ? identity.start : null;
   if (!wake) return { ...row, start, ...proof, prior: id || null };
   const mark = awayOf(x) ?? (!row.mark && isSessionId(id) ? { id, app: "claude", options: [], legacy: true, created: x.created_ms, shell: x.pid } : null);
   if (!mark) throw changed();
-  const ended = Boolean(mark.keep && (!running || mark.pid !== row.pid || mark.created !== row.created || (mark.start && (!start || Math.abs(start - mark.start) > 1500))));
-  return { ...row, start, name: mark.name || name, app: mark.app, resume: mark.id, proof: mark, ended };
+  const unknown = Boolean(mark.keep && (!mark.pid || !row.pid || (mark.start && !start)));
+  const ended = Boolean(mark.keep && !unknown && (!running || mark.pid !== row.pid || mark.created !== row.created || (mark.start && Math.abs(start - mark.start) > 1500)));
+  return { ...row, start, name: mark.name || name, app: mark.app, resume: mark.id, proof: mark, ended, unknown };
 }
 
 export async function review(cx, order) {

@@ -103,7 +103,7 @@ async function wakeOne(cx, job, row) {
     if (!sameRow(row, fresh)) throw changed();
     if (row.ended) await tryOrAsync(() => removeMark(cx, row, proof));
     else await removeMark(cx, row, proof);
-    return row.ended ? "ended" : "running";
+    return row.unknown ? "shown" : row.ended ? "ended" : "running";
   }
   const sent = { ...proof, sent: true };
   if (!proof.sent) {

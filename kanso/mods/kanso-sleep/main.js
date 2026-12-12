@@ -16,7 +16,8 @@ const close = () => closeOverlay(props()?.overlay);
 const wakeOrder = (wake) => ({ ...wake, wake: true, scope: wake.terminal ? "agent" : wake.tab ? "tab" : "project" });
 const line = (state) => (r) => {
   const saved = state === "saved" || state === "wake" || r.outcome === "failed";
-  const text = r.outcome === "resumed" ? "Conversation resumed" : r.outcome === "running" ? "Already running"
+  const text = r.outcome === "shown" ? "The pane is open." : r.unknown ? "Show pane"
+    : r.outcome === "resumed" ? "Conversation resumed" : r.outcome === "running" ? "Already running"
     : r.ended ? "Stopped" : r.resume ? saved ? "Asleep" : "Exits and resumes on Wake" : saved ? "Still running" : "Keeps running";
   return row({ name: r.name, detail: appName(r.app), meta: { text, tone: !r.resume && !r.outcome && !r.ended ? "yellow" : "dim" } });
 };
@@ -115,6 +116,7 @@ export default class Sleep extends View {
     }
     if (state === "wake") return panel(`Wake ${who}?`, WAKE, "Wake", send, list, "Cancel");
     if (state === "ended") return panel(`${ended.name} has stopped`, "The process ended while the tab was away. Wake can show the pane but can’t restore this conversation.", "Show pane", send);
+    if (state === "done" && first?.unknown && list.length === 1) return panel(name, "The pane is open.");
     if (state === "done") return ended && list.length === 1 ? panel(ended.name, "The pane is open. No agent is running.")
       : panel(project || single ? `${who} is back` : "Tab restored", null, null, null, list);
     if (state === "partial") {
