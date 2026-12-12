@@ -1,525 +1,300 @@
-// Sleep on Herdr's own state: a label keeps the conversation, the tab settles; Wake reads them back.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { load, clone, texts } from "./helpers.mjs";
-import { loadSleep } from "./mod-fixtures.mjs";
+import { load, clone, success, failure, texts, storeShared } from "./helpers.mjs";
+import { loadSleep, temporaryKdbFile } from "./mod-fixtures.mjs";
 
-const sleepMod = (host = {}) => load("kanso-sleep/main.js", ["Sleep", "sleepPlan", "hideCommands", "wakePlan", "exitStep", "labelArgs", "atPrompt", "CLEAR_MS", "EXIT_MS", "RESEND_MS"], { home: () => "/home/me", ...host });
-const space = (over = {}) => ({ id: "sp1", active: true, tabs: [{ id: "a", active: true }, { id: "b" }], ...over });
-const record = (pid) => ({ code: 0, stdout: JSON.stringify({ pid: 1, foreground: { pid } }) });
-const reads = [
-  { terminal: "t1", name: "Rey", resume: "00000000-0000-4000-8000-000000000001", running: true },
-  { terminal: "t2", name: "npm", resume: null, running: true },
-  { terminal: "t3", name: "zsh", resume: null, running: false },
-];
-
-test("a tab sleeps: each Claude exits on its label, the rest is interrupted, the tab settles and another is shown", async () => {
-  const { sleepPlan } = await sleepMod();
-  const plan = clone(sleepPlan("tab", space(), ["a"], reads, [space()]));
-  assert.deepEqual(plan.exits.map((r) => r.terminal), ["t1"]);
-  assert.deepEqual(plan.interrupts, ["t2"], "a shell at rest is left alone");
-  assert.deepEqual(plan.after, [["tab.settle", { id: "a" }], ["tab.select", { id: "b" }]]);
-});
-
-test("an agent sleeps alone: no interrupt, no settle", async () => {
-  const { sleepPlan } = await sleepMod();
-  assert.deepEqual(clone(sleepPlan("agent", space(), ["a"], [reads[0]], [space()])), { exits: [reads[0]], interrupts: [], after: [] });
-});
-
-test("a project sleeps: every tab settles and the project beside is shown", async () => {
-  const { sleepPlan } = await sleepMod();
-  const all = [space(), { id: "sp2", tabs: [] }];
-  assert.deepEqual(clone(sleepPlan("project", space(), ["a", "b"], reads, all).after),
-    [["tab.settle", { id: "a" }], ["tab.settle", { id: "b" }], ["space.select", { id: "sp2" }]]);
-});
-
-test("a tab not shown settles without moving you", async () => {
-  const { hideCommands } = await sleepMod();
-  assert.deepEqual(clone(hideCommands(space(), ["b"], [space()])), [["tab.settle", { id: "b" }]]);
-  assert.deepEqual(clone(hideCommands(space({ active: false }), ["a"], [space()])), [["tab.settle", { id: "a" }]]);
-});
-
-test("one look at a Claude on its way out: clear, /exit, yes, again, or why not", async () => {
-  const { exitStep, CLEAR_MS, EXIT_MS, RESEND_MS } = await sleepMod();
-  const st = { pid: 9, name: "Rey", at: 0, sent: null, last: null };
-  const claude = { pid: 1, foreground: { pid: 9 } };
-  const box = (line) => ["─".repeat(20), line, "─".repeat(20)].join("\n");
-  assert.deepEqual(clone(exitStep(st, { pid: 1, foreground: { pid: 1 } }, "", 10)), { done: true }, "its shell is back");
-  assert.deepEqual(clone(exitStep(st, { pid: 1, foreground: { pid: 7 } }, "", 10)), { fail: "Rey's terminal changed" });
-  assert.deepEqual(clone(exitStep(st, claude, box("❯ "), 10)), { act: "exit", st: { ...st, sent: 10, last: 10 } });
-  assert.deepEqual(clone(exitStep(st, claude, box("❯ draft"), CLEAR_MS + 1)), { fail: "Rey's prompt could not be cleared" });
-  const sent = { ...st, sent: 10, last: 10 };
-  assert.equal(exitStep(sent, claude, "Exit and stop tasks?", 20).act, "enter");
-  assert.equal(exitStep(sent, claude, box("❯ "), 10 + RESEND_MS + 1).act, "exit", "an /exit that did not land goes again");
-  assert.deepEqual(clone(exitStep(sent, claude, box("working"), 10 + EXIT_MS + 1)), { fail: "Rey did not exit" });
-});
-
-test("a failed exit takes its label back and settles nothing; the dialog says why", async () => {
-  const calls = [], runs = [];
+const id = "00000000-0000-4000-8000-000000000001";
+const other = "00000000-0000-4000-8000-000000000002";
+const bar = "─".repeat(20);
+const screen = {
+  pi: `pi v1.9.1\n${bar}\n \n${bar}\n/work\n12%/200k`,
+  codex: "OpenAI Codex (v0.174.0)\n› \n\n  ? for shortcuts    89% context left",
+  claude: `${bar}\n❯ \n${bar}`,
+};
+const agent = { scope: "agent", space: "sp", tab: "a", pane: "p" };
+const cx = { notify() {}, sleep: async () => {}, timer: { after() {} } };
+const body = (x) => success(JSON.stringify(x));
+const sent = (calls) => calls.filter(([cmd]) => ["keys", "send", "interrupt"].includes(cmd));
+const sleepModules = async (host) => ({ ...await loadSleep(host), ...await load("kanso-sleep/sleep-worker.js", ["executeSleep"], host) });
+const sleeps = async (app = "claude", { on = null, order = agent, ...options } = {}) => {
+  const terminal = on ? `${on}/t1` : "t1";
+  const root = "/home/me", cwd = "/work";
+  const file = app === "codex" ? `${root}/.codex/sessions/2026/rollout-2026-01-01-${id}.jsonl` : `${root}/.pi/agent/sessions/work/2026_${id}.jsonl`;
+  const argv = app === "pi" ? [app, "--session", file] : [app, "--model", "large"];
+  const fg = { pid: 9, argv, cwd };
+  const x = { pid: 1, created_ms: 123, argv: ["/bin/zsh"], status: { state: "idle" }, address: terminal, state: "live", foreground: fg, labels: { "kanso.name": "Rey" } };
+  const space = { id: "sp", machine: on, active: true, tabs: [{ id: "a", active: true }, { id: "b" }] };
+  const panes = [{ terminal, tab: "a", pane: "p" }];
+  const calls = [], runs = [], routes = [];
+  const state = { start: 20000, sid: id, prompt: screen[app], version: "0.174.0", files: [file], ...options };
+  const proc = {
+    identity: async () => ({ start: state.start, comm: app }), cwd: async () => ({ values: new Map([[1, state.shellCwd ?? cwd]]) }),
+    openFiles: async ([pid]) => ({ state: "ok", values: state.files.map((path) => ({ path, pid })) }),
+  };
+  const fs = {
+    test: async () => !state.missing,
+    read: async () => JSON.stringify(app === "claude" ? { pid: x.foreground.pid, startedAt: 20000, sessionId: state.sid, status: "idle", cwd }
+      : app === "pi" ? { type: "session", id: state.sid, cwd } : { type: "session_meta", payload: { id: state.sid, cli_version: state.version, cwd } }),
+  };
+  const serviceOn = async (api, machine) => {
+    routes.push(machine);
+    return api.name === "processApi" ? proc : fs;
+  };
   const hc = async (args) => {
-    calls.push(args);
-    if (args[0] === "get") return record(99);
-    return { code: 0, stdout: "" };
-  };
-  const { Sleep } = await sleepMod({ hc, spaces: () => [space()], run: (...a) => runs.push(a), props: () => ({}), closeOverlay: () => runs.push(["close"]) });
-  const view = Object.assign(new Sleep(), { order: { scope: "tab", tab: "a" }, space: space(), reads: [{ ...reads[0], pid: 9 }, reads[1]], busy: null, error: null });
-  await view.sleep({ notify() {}, sleep: async () => {} });
-  assert.deepEqual(calls.filter((a) => a[0] === "label").map((a) => a[2]), ["kanso.resume=00000000-0000-4000-8000-000000000001", "kanso.resume="]);
-  assert.equal(calls.some((a) => a[0] === "interrupt"), false, "nothing else stops");
-  assert.deepEqual(runs, [], "no tab settles, the dialog stays");
-  assert.equal(view.error, "It can't sleep: Rey's terminal changed.");
-});
-
-test("a tab wakes: it comes back and is shown, then each asleep terminal resumes before its asleep mark is cleared", async () => {
-  const { wakePlan } = await sleepMod();
-  const sp = space({ active: false, tabs: [{ id: "a", settled: true }, { id: "b" }] });
-  const ps = [{ terminal: "t1", tab: "a" }, { terminal: "t2", tab: "a" }, { terminal: "t3", tab: "b" }];
-  const shell = (address, resume) => ({ address, state: "live", program: { shell: true }, labels: resume ? { "kanso.resume": resume } : {} });
-  const terms = [shell("t1", "00000000-0000-4000-8000-000000000001"), shell("t2", null), shell("t3", "00000000-0000-4000-8000-000000000003")];
-  const plan = clone(wakePlan(sp, ["a"], null, ps, terms));
-  assert.deepEqual(plan.commands, [["tab.unsettle", { id: "a" }], ["space.select", { id: "sp1" }], ["tab.select", { id: "a" }]]);
-  assert.deepEqual(plan.sessions, [{
-    name: "t1",
-    resume: ["send", "t1", "claude --resume 00000000-0000-4000-8000-000000000001"],
-    clear: ["label", "t1", "kanso.resume="],
-  }], "t3's tab was not asked");
-  const one = clone(wakePlan(space(), ["b"], "t3", ps, terms));
-  assert.deepEqual(one.commands, [["tab.select", { id: "b" }]], "an agent asleep alone: its tab was never settled");
-  assert.deepEqual(one.sessions, [{
-    name: "t3",
-    resume: ["send", "t3", "claude --resume 00000000-0000-4000-8000-000000000003"],
-    clear: ["label", "t3", "kanso.resume="],
-  }]);
-  const running = [{ ...shell("t1", "00000000-0000-4000-8000-000000000001"), program: { agent: true } }];
-  assert.deepEqual(clone(wakePlan(sp, ["a"], null, ps, running)).sessions, [], "a terminal that runs something is not sent the line");
-});
-
-test("only a real session id is kept or typed: a label can never carry shell text", async () => {
-  const { wakePlan, labelArgs } = await sleepMod();
-  const { resumeLine, isSessionId } = await load("kanso-sleep/resume.js", ["resumeLine", "isSessionId"]);
-  const id = "00000000-0000-4000-8000-000000000001", bad = "x; rm -rf ~";
-  assert.equal(isSessionId(id), true);
-  assert.equal(isSessionId(bad), false);
-  assert.equal(resumeLine(id), `claude --resume ${id}`);
-  assert.equal(resumeLine(bad), null);
-  assert.deepEqual(clone(labelArgs("t1", bad)), ["label", "t1", "kanso.resume="]);
-  const sp = space({ tabs: [{ id: "a", settled: true }] });
-  const terms = [{ address: "t1", state: "live", program: { shell: true }, labels: { "kanso.resume": bad } }];
-  assert.deepEqual(clone(wakePlan(sp, ["a"], null, [{ terminal: "t1", tab: "a" }], terms)).sessions, [], "a forged label is not asleep and is never sent");
-});
-
-const REY = "00000000-0000-4000-8000-000000000001";
-const FINN = "00000000-0000-4000-8000-000000000002";
-const asleepShell = (address, resume, title) => ({
-  address, state: "live", title, program: { shell: true }, labels: { "kanso.resume": resume },
-});
-const awakeSpace = { id: "sp1", active: true, name: "App", tabs: [{ id: "a", active: true }] };
-
-async function openWake({ hc, panes, terminals, timer }) {
-  const closed = [];
-  const { Sleep } = await loadSleep({
-    props: () => ({ overlay: "wake" }),
-    closeOverlay: (id) => closed.push(id),
-    spaces: () => [awakeSpace],
-    panes,
-    terminals,
-    hc,
-    run: () => {},
-  });
-  const view = Object.assign(new Sleep(), { handle: {}, order: null, space: awakeSpace, reads: null, busy: null, error: null });
-  const task = { notify() {}, timer, spawn(fn) { this.pending = Promise.resolve(fn(this)); return this.pending; } };
-  return { view, closed, task, wake: async (ask) => { view.wake(task, ask); await task.pending; }, shown: () => texts(view.render()) };
-}
-
-const quiet = { code: 0, stdout: "", stderr: "" };
-const gone = { code: 1, stdout: "", stderr: "gone" };
-const onePane = () => [{ terminal: "t1", tab: "a" }];
-const rey = () => [asleepShell("t1", REY, "Rey")];
-const pair = () => [asleepShell("t1", REY, "Rey"), asleepShell("t2", FINN, "Finn")];
-const pairPanes = () => [{ terminal: "t1", tab: "a" }, { terminal: "t2", tab: "a" }];
-const commandsFor = (calls, terminal) => calls.filter((args) => args[1] === terminal).map((args) => args[0]);
-
-async function driveWake(hc, terminals, panes = onePane) {
-  const calls = [];
-  const answer = async (args) => {
-    calls.push(args);
-    return hc(args);
-  };
-  const opened = await openWake({ hc: answer, panes, terminals });
-  await opened.wake({ tab: "a" });
-  return { ...opened, calls };
-}
-
-function stayed(opened, terminal, commands, note) {
-  assert.deepEqual(commandsFor(opened.calls, terminal), commands);
-  assert.equal(opened.view.error, note);
-  assert.ok(opened.shown().includes(note));
-  assert.deepEqual(opened.closed, []);
-}
-
-async function resumeMiss(hc) {
-  const opened = await driveWake(hc, rey);
-  stayed(opened, "t1", ["send"], "Rey did not come back.");
-  return opened;
-}
-
-test("Wake keeps the asleep conversation when resume fails, shows that failure, and can try again", async () => {
-  let fail = true;
-  const opened = await resumeMiss(async (args) => (args[0] === "send" && fail ? gone : quiet));
-  fail = false;
-  await opened.wake({ tab: "a" });
-  assert.deepEqual(commandsFor(opened.calls, "t1"), ["send", "send", "label"]);
-  assert.deepEqual(opened.closed, ["wake"]);
-});
-
-test("Wake keeps the asleep conversation when resume is rejected, and shows that failure", async () => {
-  await resumeMiss(async (args) => {
-    if (args[0] === "send") throw new Error("gone");
-    return quiet;
-  });
-});
-
-test("Wake shows that the asleep mark stayed after the conversation came back", async () => {
-  let live = rey();
-  const hc = async (args) => {
-    if (args[0] !== "send") return { code: 1, stdout: "", stderr: "kept" };
-    live = [{ address: "t1", state: "live", title: "Rey", program: { agent: true }, labels: { "kanso.resume": REY } }];
-    return quiet;
-  };
-  const opened = await driveWake(hc, () => live);
-  stayed(opened, "t1", ["send", "label"], "Rey is awake, but still looks asleep.");
-  const sent = opened.calls.filter((args) => args[0] === "send").length;
-  await opened.wake({ tab: "a" });
-  assert.equal(opened.calls.filter((args) => args[0] === "send").length, sent);
-});
-
-test("Waking two conversations names only the one that did not come back", async () => {
-  const hc = async (args) => (args[0] === "send" && args[1] === "t1" ? gone : quiet);
-  const opened = await driveWake(hc, pair, pairPanes);
-  stayed(opened, "t1", ["send"], "Rey did not come back.");
-  assert.deepEqual(commandsFor(opened.calls, "t2"), ["send", "label"]);
-  assert.equal(opened.shown().includes("Finn"), false);
-});
-
-test("Sleep does not put the tab away when something in it could not be stopped", async () => {
-  const runs = [];
-  const seen = [];
-  const hc = async (args) => {
-    seen.push(args);
-    if (args[0] === "get") return record(1);
-    if (args[0] === "interrupt") return gone;
-    return { code: 0, stdout: "" };
-  };
-  const host = {
-    hc, spaces: () => [space()], run: (...args) => runs.push(args), props: () => ({}), closeOverlay: () => runs.push(["close"]),
-  };
-  const { Sleep } = await sleepMod(host);
-  const view = Object.assign(new Sleep(), {
-    order: { scope: "tab", tab: "a" },
-    space: space(),
-    reads: [{ ...reads[0], pid: 9 }, reads[1]],
-    busy: null,
-    error: null,
-  });
-  await view.sleep({ notify() {}, sleep: async () => {} });
-  assert.equal(seen.some((args) => args[0] === "interrupt"), true);
-  assert.equal(view.error, "It can't sleep: npm could not be stopped.");
-  assert.deepEqual(runs, []);
-});
-
-const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function agentSleep(hc) {
-  const runs = [];
-  const { Sleep } = await load("kanso-sleep/main.js", ["Sleep"], {
-    home: () => "/home/me", hc, spaces: () => [space()], props: () => ({}),
-    run: (...args) => runs.push(args), closeOverlay: () => runs.push(["close"]),
-  });
-  const view = Object.assign(new Sleep(), {
-    handle: {}, order: { scope: "project", tab: "a" }, space: space(),
-    reads: [{ ...reads[0], pid: 9 }, reads[1]], busy: null, error: null,
-  });
-  return { view, runs, cx: { notify() {}, sleep: async () => {} } };
-}
-
-test("A failed cleanup is named with the exit that failed, and an unreadable terminal keeps its resume id", async () => {
-  const cleared = (seen) => seen.filter((args) => args[0] === "label" && args[2] === "kanso.resume=");
-  const changed = [];
-  const first = await agentSleep(async (args) => {
-    changed.push(args);
-    if (args[0] === "get") return record(99);
-    if (args[0] === "label" && args[2] === "kanso.resume=") return gone;
-    return quiet;
-  });
-  await first.view.sleep(first.cx);
-  assert.match(first.view.error, /Rey's terminal changed/);
-  assert.match(first.view.error, /label was refused/);
-  assert.equal(cleared(changed).length, 1);
-
-  const unread = [];
-  const second = await agentSleep(async (args) => {
-    unread.push(args);
-    if (args[0] === "get") return gone;
-    return quiet;
-  });
-  await second.view.sleep(second.cx);
-  assert.equal(cleared(unread).length, 1);
-  assert.match(second.view.error, /get was refused/);
-  assert.doesNotMatch(second.view.error, /did not exit/);
-});
-
-test("An exit question stops at the deadline instead of asking forever", async () => {
-  const { exitStep, EXIT_MS } = await sleepMod();
-  const sent = { pid: 9, name: "Rey", at: 0, sent: 10, last: 10 };
-  const claude = { pid: 1, foreground: { pid: 9 } };
-  const late = exitStep(sent, claude, "Exit and stop tasks?", 10 + EXIT_MS + 1);
-  assert.equal(late.act, undefined);
-  assert.equal(late.fail, "Rey did not exit");
-});
-
-test("A rejected Enter is reported and does not keep asking", async () => {
-  const empty = ["\u2500".repeat(20), "\u276f ", "\u2500".repeat(20)].join("\n");
-  let reads = 0;
-  const asked = await agentSleep(async (args) => {
-    if (args[0] === "get") return record(9);
-    if (args[0] === "read") return { code: 0, stdout: ++reads === 1 ? empty : "Exit and stop tasks?" };
-    if (args[0] === "keys" && args[2] === "enter") throw new Error("no");
-    return quiet;
-  });
-  const outcome = await Promise.race([asked.view.sleep(asked.cx).then(() => "done"), later(400).then(() => "hung")]);
-  assert.equal(outcome, "done");
-  assert.match(asked.view.error, /exit was not confirmed/);
-});
-
-test("A wake that never answers finishes and names that send as not confirmed", async () => {
-  const calls = [];
-  const hc = (args) => {
-    calls.push(args);
-    if (args[0] === "send" && args[1] === "t1") return new Promise(() => {});
-    return Promise.resolve(quiet);
-  };
-  const timer = { after(_ms, fn) { setTimeout(fn, 20); } };
-  const opened = await openWake({ hc, panes: pairPanes, terminals: pair, timer });
-  const outcome = await Promise.race([opened.wake({ tab: "a" }).then(() => "done"), later(400).then(() => "hung")]);
-  assert.equal(outcome, "done");
-  assert.equal(opened.view.error, "Rey's send was not confirmed.");
-  assert.equal(opened.shown().includes("Finn"), false);
-  assert.deepEqual(commandsFor(calls, "t1"), ["send"]);
-  assert.deepEqual(commandsFor(calls, "t2"), ["send", "label"]);
-  assert.deepEqual(opened.closed, []);
-});
-
-test("A second Sleep or Wake while the first is working does nothing", async () => {
-  let releaseInterrupt;
-  const interrupts = [];
-  const held = await agentSleep(async (args) => {
-    if (args[0] === "interrupt") {
-      interrupts.push(args[1]);
-      await new Promise((resolve) => { releaseInterrupt = resolve; });
-      return quiet;
+    calls.push(clone(args));
+    const [cmd, address, text] = args;
+    const override = state.before?.(cmd, text, x);
+    if (override) return override;
+    if (address !== terminal) return failure("wrong terminal");
+    if (cmd === "get") return body(x);
+    if (cmd === "read") return success(state.prompt);
+    if (cmd === "label") for (const pair of args.slice(2)) {
+      const i = pair.indexOf("=");
+      x.labels[pair.slice(0, i)] = pair.slice(i + 1);
     }
-    if (args[0] === "get") return record(1);
-    return quiet;
-  });
-  const pending = held.view.sleep(held.cx);
-  for (let i = 0; i < 20 && interrupts.length < 1; i += 1) await later(5);
-  held.view.sleep(held.cx);
-  await later(40);
-  assert.deepEqual(interrupts, ["t2"]);
-  releaseInterrupt();
-  await pending;
-
-  let releaseSend;
-  const sends = [];
-  const wake = await openWake({
-    panes: onePane,
-    terminals: rey,
-    timer: { after() {} },
-    hc: (args) => {
-      if (args[0] === "send") {
-        sends.push(args[1]);
-        return new Promise((resolve) => { releaseSend = resolve; });
-      }
-      return Promise.resolve(quiet);
-    },
-  });
-  const waking = wake.wake({ tab: "a" });
-  await later(20);
-  wake.view.wake(wake.task, { tab: "a" });
-  assert.deepEqual(sends, ["t1"]);
-  releaseSend(quiet);
-  await waking;
-});
-
-const claude = (pid) => ({ code: 0, stdout: JSON.stringify({ pid: 1, foreground: { pid, argv: ["claude"] } }) });
-const shell = () => ({ code: 0, stdout: JSON.stringify({ pid: 1, foreground: { pid: 1, argv: ["zsh"] } }) });
-const ruled = (line) => `${"\u2500".repeat(12)}\n${line}\n${"\u2500".repeat(12)}`;
-const emptyLabel = (calls) => calls.filter((args) => args[0] === "label" && args[2] === "kanso.resume=");
-const soon = { after(_ms, fn) { setTimeout(fn, 20); } };
-const asked = (sent) => ({ code: 0, stdout: sent ? "Exit and stop tasks?" : ruled("\u276f ") });
-const blank = () => asked(false);
-const reply = (args, get) => {
-  if (args[0] === "get") return get();
-  if (args[0] === "read") return blank();
-  return quiet;
-};
-const onceSent = (next) => {
-  let sent = false;
-  return async (args) => {
-    if (args[0] === "send") { sent = true; return quiet; }
-    return reply(args, () => (sent ? next() : claude(9)));
+    if (cmd === "send") {
+      if (text.startsWith("/")) x.foreground = { pid: 1, argv: ["zsh"], cwd };
+      else x.foreground = { pid: 12, argv: text.split(" "), cwd };
+    }
+    return success("");
   };
+  const store = {};
+  const host = { ...storeShared(store), hc, spaces: () => [space], panes: () => panes, terminals: () => [{ ...x, program: { shell: x.foreground?.pid === 1 } }],
+    run: (...args) => { runs.push(clone(args)); }, serviceOn, homeOn: async () => root };
+  const { Sleep, executeSleep } = await sleepModules(host);
+  const view = Object.assign(new Sleep(), { order, space, handle: {} });
+  const perform = async (task = cx) => clone(await executeSleep(task, view.job()));
+  const read = (ask = order) => view.read(cx, ask);
+  const wake = async (task = cx) => { await read({ ...agent, wake: true, terminal }); return perform(task); };
+  await read();
+  return { read, view, perform, wake, x, fg, terminal, calls, runs, space, routes, state, panes, host, store, ui: () => texts(view.render()).join(" ") };
 };
-const ready = (onSend) => async (args) => {
-  if (args[0] === "send") return onSend();
-  return reply(args, () => claude(9));
-};
-const tabView = (Sleep) => Object.assign(new Sleep(), { order: { scope: "tab", tab: "a" }, space: space(), reads: null, busy: null, error: null });
 
-function leaving({ onEnter = () => quiet, onGet = () => claude(9), onClear = null } = {}) {
-  let exitSent = false;
-  let entered = false;
-  return async (args) => {
-    if (args[0] === "send") { exitSent = true; return quiet; }
-    if (args[0] === "keys" && args[2] === "enter") { entered = true; return onEnter(); }
-    if (args[0] === "get") return onGet(entered);
-    if (onClear && args[0] === "label" && args[2] === "kanso.resume=") return onClear();
-    if (args[0] === "read") return asked(exitSent);
-    return quiet;
-  };
+for (const app of ["claude", "pi", "codex"]) {
+  test(`A verified ${app} exits once and wakes on its exact conversation on the original computer`, async () => {
+    const s = await sleeps(app, { on: app === "claude" ? null : "studio" });
+    assert.match(s.ui(), /Sleep Rey.*Exits and resumes on Wake.*pane stays open/);
+    assert.equal((await s.perform()).state, "saved");
+    assert.equal(s.x.labels["kanso.resume"], id);
+    assert.deepEqual(s.runs, []);
+    assert.equal((await s.wake()).state, "done");
+    const back = app === "pi" ? `pi --session ${s.state.files[0]}` : `${app} --model large ${app === "claude" ? "--resume" : "resume"} ${id}`;
+    assert.deepEqual(sent(s.calls), [["send", s.terminal, app === "pi" ? "/quit" : "/exit"], ["send", s.terminal, back]]);
+    assert.ok(s.routes.length && s.routes.every((on) => on === s.space.machine));
+    assert.equal(s.x.labels["kanso.resume"], "");
+  });
 }
 
-async function traced(hc, extra = {}) {
-  const calls = [];
-  const held = await agentSleep(async (args) => { calls.push(args); return hc(args); });
-  await held.view.sleep({ ...held.cx, ...extra });
-  return { calls, error: held.view.error };
+test("A different foreground, process start, session, tab membership, shell directory or idle spell invalidates review before any input", async () => {
+  const cases = [
+    (s) => { s.x.foreground.pid += 1; }, (s) => { s.x.foreground = null; }, (s) => { s.state.start += 4000; },
+    (s) => { s.x.status.state = "blocked"; }, (s) => { s.x.turn = 10; }, (s) => { s.state.sid = other; },
+    (s) => { s.panes.push({ pane: "new", tab: "a" }); }, (s) => { s.state.shellCwd = "/other"; }, (s) => { s.x.created_ms += 1; },
+  ];
+  const s = await sleeps();
+  for (const change of cases) {
+    const snapshot = clone({ x: s.x, state: s.state, panes: s.panes });
+    change(s);
+    assert.equal((await s.perform()).state, "changed", String(change));
+    Object.assign(s.x, snapshot.x, { turn: undefined });
+    Object.assign(s.state, snapshot.state, { shellCwd: undefined });
+    s.panes.splice(0, s.panes.length, ...snapshot.panes);
+  }
+  assert.deepEqual(sent(s.calls), []);
+  assert.deepEqual(s.runs, []);
+});
+
+test("Busy work, drafts, prompt lookalikes, pickers, unsupported command lines and version mismatches stay running", async () => {
+  for (const app of Object.keys(screen)) {
+    const s = await sleeps(app);
+    for (const prompt of ["", "? ", screen[app] + "\nAllow this action?", "pending\n" + screen[app], screen[app].replace(/❯|›|\n \n/, "draft"),
+      ...(app === "claude" ? [] : [screen[app].replace(/v[\d.]+/, "v9.9.9")])]) {
+      s.state.prompt = prompt;
+      await s.read();
+      assert.match(s.ui(), /Keeps running/, prompt);
+    }
+    s.state.prompt = screen[app];
+    for (const state of ["working", "blocked", "unknown"]) {
+      s.x.status.state = state;
+      await keepsRunning(s);
+    }
+    s.x.status.state = "idle";
+    for (const argv of [[app, "--print"], [app, "--model", "bad; echo no"], [`/tmp/${app}`], [app, "--name", "one"]]) {
+      s.fg.argv = argv;
+      await keepsRunning(s);
+    }
+    assert.deepEqual(sent(s.calls), []);
+  }
+});
+
+test("Neither an explicit Pi file nor a plausible Codex rollout by itself proves the process owns the conversation", async () => {
+  for (const app of ["pi", "codex"]) {
+    const s = await sleeps(app);
+    const [file] = s.state.files;
+    for (const files of [[], [file, file.replace(id, other)], [file.replace(id, other)]]) {
+      s.state.files = files;
+      await keepsRunning(s);
+    }
+    if (app === "codex") {
+      s.state.files = [file];
+      s.state.version = "0.173.0";
+      await keepsRunning(s);
+    }
+  }
+});
+
+test("Changing while the label is saved prevents even a first keystroke and takes the mark back", async () => {
+  const s = await sleeps();
+  s.state.before = (cmd) => { if (cmd === "label") s.x.status.state = "working"; };
+  assert.equal((await s.perform()).state, "changed");
+  assert.deepEqual(sent(s.calls), []);
+  assert.equal(s.x.labels["kanso.resume"], "");
+});
+
+async function keepsRunning(s) {
+  await s.read();
+  assert.match(s.ui(), /Keeps running/);
 }
 
-function kept(calls, error) {
-  assert.equal(emptyLabel(calls).length, 0);
-  if (error != null) assert.match(error, /exit was not confirmed/);
-}
+const tab = { ...agent, scope: "tab" };
+const refused = (cmd) => cmd === "send" ? failure("not delivered") : null;
+const never = (cmd) => cmd === "send" ? new Promise(() => {}) : null;
+const deadline = { ...cx, timer: { after(_ms, fn) { setTimeout(fn, 10); } } };
 
-test("After /exit a changed foreground does not delete the resume id", async () => {
-  const run = await traced(onceSent(() => record(99)));
-  kept(run.calls, run.error);
-  assert.match(run.error, /Rey's terminal changed/);
+test("A refused exit clears the label; unconfirmed sends, changed foregrounds and exit questions retain it and never settle or resend", async () => {
+  for (const answer of [refused, never, () => success(""), () => { throw new Error("lost"); }]) {
+    const s = await sleeps("claude", { order: tab });
+    s.state.before = (cmd) => {
+      if (cmd === "send") { s.state.prompt = "Exit and stop tasks?"; return answer(cmd); }
+    };
+    assert.equal((await s.perform(deadline)).state, "failed");
+    assert.equal(sent(s.calls).length, 1);
+    assert.equal(s.x.labels["kanso.resume"], answer === refused ? "" : id);
+    assert.deepEqual(s.runs, []);
+  }
 });
 
-test("After /exit a shell that returns before Enter does not delete the resume id", async () => {
-  let gets = 0;
-  const run = await traced(async (args) => {
-    if (args[0] === "get") return ++gets < 3 ? claude(9) : shell();
-    if (args[0] === "read") return { code: 0, stdout: gets < 2 ? ruled("\u276f ") : "Exit and stop tasks?" };
-    if (args[0] === "keys" && args[2] === "enter") return gone;
-    return quiet;
-  });
-  kept(run.calls);
-  assert.equal(run.calls.some((args) => args[2] === "enter"), false);
+test("A refused resume can retry but an unanswered one never starts a second copy", async () => {
+  for (const answer of [refused, never]) {
+    const s = await sleeps();
+    await s.perform();
+    s.state.before = answer;
+    assert.equal((await s.wake(deadline)).state, "partial");
+    assert.equal(s.x.labels["kanso.resume"], id);
+    s.state.before = null;
+    assert.equal((await s.wake()).state, answer === refused ? "done" : "partial");
+    assert.equal(sent(s.calls).length, answer === refused ? 3 : 2);
+  }
 });
 
-test("After /exit a refused Enter does not delete the resume id", async () => {
-  const run = await traced(leaving({ onEnter: () => gone, onGet: (entered) => (entered ? gone : claude(9)) }));
-  kept(run.calls, run.error);
-  assert.match(run.error, /Enter was refused/);
+test("Wake waits for the right session before clearing and a failed clear only retries verification", async () => {
+  const s = await sleeps();
+  await s.perform();
+  s.state.sid = other;
+  assert.equal((await s.wake()).state, "partial");
+  assert.equal(s.x.labels["kanso.resume"], id);
+  s.state.sid = id;
+  s.state.before = (cmd) => cmd === "label" ? failure("kept") : null;
+  assert.equal((await s.wake()).state, "partial");
+  s.state.before = null;
+  assert.equal((await s.wake()).state, "done");
+  assert.equal(sent(s.calls).length, 2);
 });
 
-test("A cleanup that did not answer does not say the mark stayed or went", async () => {
-  const calls = [];
-  const answer = ready(() => gone);
-  const held = await agentSleep(async (args) => {
-    calls.push(args);
-    if (args[0] === "label" && args[2] === "kanso.resume=") return new Promise(() => {});
-    return answer(args);
-  });
-  await held.view.sleep({ notify() {}, sleep: async () => {}, timer: soon });
-  assert.match(held.view.error, /\/exit was refused/);
-  assert.match(held.view.error, /label did not answer/);
-  assert.doesNotMatch(held.view.error, /stayed|went/);
+test("A changed shell or unreadable terminal is never sent a resume command", async () => {
+  const s = await sleeps();
+  await s.perform();
+  s.state.before = (cmd) => cmd === "get" ? failure("offline") : null;
+  await s.read({ ...agent, wake: true, terminal: "t1" });
+  assert.match(s.ui(), /get was refused/);
+  s.state.before = null;
+  s.x.foreground.pid = 22;
+  await s.wake();
+  assert.equal(sent(s.calls).length, 1);
 });
 
-test("An unanswered get and conversation file name the step, and a refused get says refused", async () => {
-  const ask = async (hc) => {
-    const { Sleep } = await load("kanso-sleep/main.js", ["Sleep"], {
-      home: () => "/home/me", hc, spaces: () => [space()], panes: () => [{ terminal: "t1", tab: "a" }],
-      props: () => ({}), run: () => {}, closeOverlay: () => {},
-    });
-    const view = tabView(Sleep);
-    await view.read({ notify() {}, timer: soon, sleep: async () => {} });
-    return view.error;
+test("A forged mark is never a command", async () => {
+  const { resumeCommand } = await load("kanso-sleep/sleep-model.js", ["resumeCommand"]);
+  const good = { app: "claude", id, options: [] };
+  for (const bad of [{ id: "-".repeat(36) }, { app: "bash" }, { options: ["--model", "x;echo"] }, { app: "pi", file: `/tmp/bad'${id}.jsonl` }]) {
+    assert.equal(resumeCommand({ ...good, ...bad }), null);
+  }
+});
+
+test("A tab settles without taking focus when it is not shown, and a project selects its neighbour", async () => {
+  const { hideCommands } = await load("kanso-sleep/sleep-model.js", ["hideCommands"]);
+  const sp = { id: "s", active: true, tabs: [{ id: "a", active: true }, { id: "b" }] };
+  assert.deepEqual(clone(hideCommands(sp, ["b"], [])), [["tab.settle", { id: "b" }]]);
+  assert.deepEqual(clone(hideCommands(sp, ["a"], [])), [["tab.settle", { id: "a" }], ["tab.select", { id: "b" }]]);
+  assert.deepEqual(clone(hideCommands(sp, ["a", "b"], [sp, { id: "other" }])).at(-1), ["space.select", { id: "other" }]);
+});
+
+test("A durable remote worker exits a verified Codex and Wake checks the same conversation before clearing", async (t) => {
+  const s = await sleeps("codex", { on: "studio" }), db = (await temporaryKdbFile(t)).fresh();
+  const ticks = [], routes = [];
+  const { watchSleep } = await load("kanso-tabs/sleep-worker.js", ["watchSleep"], { ...s.host, kdbOn: async (_timer, machine) => { routes.push(machine); return db; } });
+  watchSleep({ timer: { every(_ms, fn) { ticks.push(fn); } } }, null);
+  const go = async () => {
+    s.view.submit(cx);
+    const task = { ...cx, spawn(work) { this.done = work(this); } };
+    ticks[0](task);
+    await task.done;
+    s.view.receive(cx);
   };
-  const hung = () => new Promise(() => {});
-  const missedGet = await ask(async (args) => (args[0] === "get" ? hung() : quiet));
-  assert.match(missedGet, /t1's get did not answer/);
-  assert.doesNotMatch(missedGet, /could not be read/);
-  const refused = await ask(async (args) => (args[0] === "get" ? gone : quiet));
-  assert.match(refused, /t1's get was refused/);
-  const file = await ask(async (args) => {
-    if (args[0] === "get") return claude(9);
-    if (args[0] === "file") return hung();
-    return quiet;
-  });
-  assert.match(file, /read did not answer/);
-  assert.doesNotMatch(file, /was not found/);
+  await go();
+  assert.match(s.ui(), /Rey is asleep/);
+  await s.read({ ...agent, wake: true, terminal: s.terminal });
+  await go();
+  assert.match(s.ui(), /Rey is back.*Conversation resumed/);
+  assert.deepEqual(sent(s.calls), [["send", "studio/t1", "/exit"], ["send", "studio/t1", "codex --model large resume " + id]]);
+  assert.deepEqual(routes, ["studio", "studio"]);
+  assert.equal((await db.read("SELECT id FROM sleep_jobs WHERE state='finished'")).length, 2);
+  assert.equal(s.x.labels["kanso.resume"], "");
 });
 
-test("An unanswered Enter keeps the resume id while the same agent is still there", async () => {
-  const run = await traced(leaving({ onEnter: () => new Promise(() => {}) }), { timer: soon });
-  kept(run.calls);
-  assert.equal(run.error, "It can't sleep: Rey's exit was not confirmed: Enter did not answer.");
-});
-
-test("A refused /exit, with nothing delivered, clears the resume id", async () => {
-  const run = await traced(ready(() => gone));
-  assert.equal(emptyLabel(run.calls).length, 1);
-  assert.equal(run.error, "It can't sleep: Rey: /exit was refused.");
-});
-
-test("A refused Ctrl+C clears the resume id and names that step", async () => {
-  const run = await traced(async (args) => (args[0] === "keys" ? gone : quiet));
-  assert.equal(emptyLabel(run.calls).length, 1);
-  assert.equal(run.error, "It can't sleep: Rey: Ctrl+C was refused.");
-});
-
-test("After /exit an agent that did not leave keeps the resume id", async () => {
-  let clock = 0;
-  let exitSent = false;
-  const run = await traced(async (args) => {
-    if (args[0] === "send") { exitSent = true; return quiet; }
-    if (args[0] === "get") return claude(9);
-    if (args[0] === "read") return exitSent ? { code: 0, stdout: "still working" } : blank();
-    return quiet;
-  }, { now: () => (clock += 1000) });
-  kept(run.calls);
-  assert.equal(run.error, "It can't sleep: Rey's exit was not confirmed: Rey did not exit.");
-});
-
-test("An unreadable pane sends nothing and is named", async () => {
-  const seen = [], settled = [];
-  const hc = async (args) => {
-    seen.push(args);
-    if (args[0] === "get" && args[1] === "t1") return claude(9);
-    if (args[0] === "get") return { code: 0, stdout: "not-json" };
-    if (args[0] === "file") return { code: 0, stdout: JSON.stringify({ sessionId: REY, pid: 9, name: "Rey" }) };
-    return quiet;
+test("Mixed Wake shows a remote running agent once and retries just the refused local conversation", async () => {
+  const s = await sleeps(), remote = { pid: 11, created_ms: 77, address: "studio/t2", argv: ["zsh"], state: "live", labels: {},
+    foreground: { pid: 12, argv: ["pi", "--name", "Lyra"] }, status: { state: "working" }, title: "Lyra" };
+  const remoteCalls = [];
+  s.panes.push({ tab: "a", pane: "second", terminal: remote.address });
+  const host = { ...s.host, terminals: () => [...s.host.terminals(), remote], hc: async (args) => {
+    if (args[1] !== remote.address) return s.host.hc(args);
+    remoteCalls.push(clone(args));
+    if (args[0] === "get") return body(remote);
+    if (args[0] !== "label") throw new Error("unexpected input");
+    remote.labels["kanso.away"] = args[2].slice("kanso.away=".length);
+    return success("");
+  } };
+  const { Sleep, executeSleep } = await sleepModules(host);
+  const view = Object.assign(new Sleep(), { space: s.space, order: tab });
+  const perform = async (order) => {
+    await view.read(cx, order);
+    return executeSleep(cx, view.job());
   };
-  const { Sleep } = await load("kanso-sleep/main.js", ["Sleep"], {
-    home: () => "/home/me", hc, spaces: () => [space()],
-    panes: () => [{ terminal: "t1", tab: "a" }, { terminal: "t2", tab: "a" }],
-    props: () => ({}), run: (...args) => settled.push(args), closeOverlay: () => settled.push(["close"]),
-  });
-  const view = tabView(Sleep);
-  const cx = { notify() {}, sleep: async () => {} };
-  await view.read(cx);
-  await view.sleep(cx);
-  assert.equal(seen.some((args) => ["send", "label", "keys", "interrupt"].includes(args[0])), false);
-  assert.deepEqual(settled, []);
-  assert.equal(view.error, "It can't sleep now: t2's get could not be read.");
+  assert.equal((await perform(tab)).state, "saved");
+  s.space.tabs[0].settled = true;
+  s.space.tabs[1].settled = true;
+  s.state.before = refused;
+  const wake = { space: "sp", scope: "project", wake: true };
+  const partial = await perform(wake);
+  assert.deepEqual(clone(partial.rows.map((r) => r.outcome)), ["failed", "running"]);
+  assert.deepEqual(s.runs.filter(([cmd]) => cmd === "tab.unsettle"), [["tab.unsettle", { id: "a" }]]);
+  const count = remoteCalls.length;
+  s.space.tabs[0].settled = false;
+  s.state.before = null;
+  assert.equal((await perform({ ...wake, only: ["t1"] })).state, "done");
+  assert.equal(count, remoteCalls.length);
+  assert.deepEqual(sent(remoteCalls), []);
+  assert.equal(sent(s.calls).length, 3);
 });
 
-test("A refused get after /exit names that step and keeps the resume id", async () => {
-  const run = await traced(onceSent(() => gone));
-  kept(run.calls, run.error);
-  assert.match(run.error, /get was refused/);
+test("Old Claude labels still wake, but an agent replacing its shell at the same PID never receives the command", async () => {
+  const s = await sleeps();
+  s.x.labels["kanso.resume"] = id;
+  s.x.foreground = { pid: 1, argv: ["pi"] };
+  await s.wake();
+  assert.deepEqual(sent(s.calls), []);
+  s.x.foreground = { pid: 1, argv: ["zsh"] };
+  assert.equal((await s.wake()).state, "done");
+  assert.deepEqual(sent(s.calls), [["send", "t1", "claude --resume " + id]]);
 });

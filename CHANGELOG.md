@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Changed
+
+- Sleep shows which agents can resume their conversations and which will keep running and using resources. Put away a tab or project without interrupting those agents, then use Wake to show them again without starting another copy.
+
 ## [4.5.1] - 2026-12-11
 
 ### Changed
