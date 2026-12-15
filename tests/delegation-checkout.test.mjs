@@ -25,7 +25,9 @@ async function fixture(dir, cwd, foreground, machine = null) {
     window: nativeWindow,
     exec: (program, args, options) => {
       commands.push([program, ...args]);
-      if (machine && program === "powershell") return Promise.resolve(success("Win32NT"));
+      if (machine && options?.on === machine && ["pwsh", "powershell"].includes(program)) {
+        return Promise.resolve(success("Win32NT"));
+      }
       return exec(program, args, options);
     },
     hc: async (args) => {
