@@ -84,6 +84,8 @@ import { spaces, machines, panes, agents, terminals, run, openOverlay, closeOver
 import { sidebarFooter } from "./sidebar-footer.js";
 import { ITEM, COLLAPSED, KANSO_SETTINGS, explainRefusal, refusalBlock, settingsEntries, updateLabel } from "./footer-model.js";
 import { Updater, STATE as UPDATE_STATE } from "./update.js";
+import { DelegationDialog, openDelegation } from "./delegation-dialog.js";
+import { DELEGATION_LABEL, DELEGATION_TASK, DELEGATION_REVIEW } from "./delegation-model.js";
 import { explainWith, findExplainer } from "./explain.js";
 
 const PREFS = ["machines.folded", "spaces.agentsFolded", "spaces.order", "spaces.statusOrder", "spaces.threadOrder", "spaces.threadGroup",
@@ -342,6 +344,7 @@ export default class Spaces extends RetryingView {
 
   init(_props, cx) {
     this.clock = cx.timer;
+    if (props()?.delegation) { this.delegation = new DelegationDialog(props().delegation, cx); return; }
     this.settleUntil = Date.now() + SETTLE;
     // Opened as a row's right-click menu (props().menu): nothing else to run.
     if (props()?.menu || props()?.awayMenu || props()?.railMenu || props()?.spaceMenu || props()?.newAgent || props()?.trees || props()?.worktree || props()?.schedule || props()?.newConversation || props()?.newProject || props()?.machineMenu || props()?.resume) {
@@ -2217,6 +2220,7 @@ export default class Spaces extends RetryingView {
         ...(asleep.length ? [{ heading: "Asleep" }, ...asleep.map((z) => ({ act: "wake-tab", of: [z.tab], does: () => wakeRow(z), hint: z.saved ? since(z.saved) : null }))] : []),
         ...(asleep.length > 1 ? [{ act: "wake-all", of: [asleep.length], does: () => arrange({ wake: { space: w.id } }) }] : []),
         ...(place && !project?.missing ? [{ act: "new-conversation", does: () => this.newAgentMenu(place) }, { act: "new-worktree", does: () => this.worktreeDialog(place) }, { act: "schedule", does: () => this.scheduleDialog(place) }] : []),
+        ...(place?.folder ? [{ act: "delegated-tasks", does: () => openDelegation({ mode: "list", place: { ...place, folder: trimmed(place.folder) } }) }] : []),
         ...(scheds.length ? [{ heading: "Schedules" }, { scroll: scheds.map((s) => ({ act: "schedule-of", of: [scheduleWords(s)], does: () => { this.sub = s.id; this.menuAt = -1; }, hint: this.scheduleHint(s), keep: true })) }] : []),
         ...(trees.length ? [{ heading: "Worktrees" }, { scroll: trees.map((x) => ({ act: "worktree", of: [x.branch ?? "detached"], does: () => this.openTree(place, x), hint: where(x.path) })) }] : []),
         ...(w ? [{ act: "rename", does: () => run("space.rename", { id: w.id }) }] : []),
@@ -2566,12 +2570,16 @@ export default class Spaces extends RetryingView {
   more(e, ctx, directory = null) {
     const a = e.a, show = this.showActivity !== false && (!a.sub || a.status === "blocked");
     const timed = (value) => (this.showTime === false ? null : value);
+    const labels = this.termBy?.get(terminalOf(a))?.labels;
+    const task = labels?.[DELEGATION_TASK];
+    const activity = show ? (fromOf(a) ? `Message from ${fromOf(a)}` : activityOf(a)) : null;
+    const review = labels?.[DELEGATION_REVIEW] ? "Ready for review" : null;
     return {
       label: this.nameOf(a),
       lines: e.lines,
       time: timed(a.sub ? null : elapsed(a, this.since ?? {}, ctx.now)),
       // A message sent to it from Send and not seen yet: who it is from.
-      activity: show ? (fromOf(a) ? `Message from ${fromOf(a)}` : activityOf(a)) : null,
+      activity: this.showActivity === false ? null : [review, task, activity].filter(Boolean).join(" · ") || null,
       ...this.extras(a, ctx, show),
       directory,
       oneLine: this.narrow,
@@ -3378,7 +3386,7 @@ export default class Spaces extends RetryingView {
     const k = terminals().find((x) => x.address === m.address);
     const p = panes().find((x) => x.terminal === m.address);
     const a = agents().find((x) => x.address === m.address);
-    const sp = p?.tab ? spaces().find((s) => s.tabs?.some((x) => x.id === p.tab)) : null;
+    const sp = spaces().find((s) => s.id === a?.space || (p?.tab && s.tabs?.some((x) => x.id === p.tab)));
     const l = k?.labels ?? {}, now = Date.now();
     const pinned = l[PIN_LABEL] != null && l[PIN_LABEL] !== "";
     const settled = Boolean(settledOf(l)), snoozed = snoozedUntil(l) > now;
@@ -3397,6 +3405,8 @@ export default class Spaces extends RetryingView {
     const kill = (cx) => { this.armed.press("close", cx, () => run("terminal.kill", { terminal: m.address })); };
     const others = spaces().filter((w) => !w.machine && w.id !== shownIn);
     const name = this.subjectOf(m, l, a, title);
+    const place = sp ? placeOfSpace(sp) : null;
+    const cwd = p?.cwd || k?.cwd;
     const into = (sub) => () => { this.sub = sub; this.menuAt = -1; };
     // A picker is its own Menu, named for what it acts on; Escape returns to the first.
     if (this.sub === "snooze") return this.popup(t, `Snooze ${name}`, this.actions(item, snoozePresets(now).map((x) => ({ act: "snooze-until", of: [x.label], does: () => label(m.address, SNOOZE_LABEL, x.until), hint: x.when }))));
@@ -3415,6 +3425,10 @@ export default class Spaces extends RetryingView {
     return this.popup(t, name, [
       ...this.actions(item, [
         ...(p ? [{ act: "open", does: () => run("pane.focus", { pane: p.pane }) }] : []),
+        ...(a && k?.state === "live" && cwd && place?.folder ? [{ act: "delegate", does: () => openDelegation({
+          mode: "start", address: m.address, place: { ...place, folder: trimmed(place.folder) }, name, cwd, branch: p?.branch,
+        }) }] : []),
+        ...(l[DELEGATION_LABEL] ? [{ act: "delegation-result", does: () => openDelegation({ mode: "view", id: l[DELEGATION_LABEL], machine: machineOf(m.address) }) }] : []),
         { act: "rename", does: () => renameTerminal(m.address, l[NAME_LABEL] || l[THREAD_LABEL] || title || a?.title || "") },
         { act: pinned ? "unpin-top" : "pin-top", does: () => this.pinThread({ address: m.address, pin: pinned ? 1 : null }) },
         ...(settled ? [{ act: "bring-back", does: () => label(m.address, SETTLED_LABEL) }] : []),
@@ -3520,6 +3534,7 @@ export default class Spaces extends RetryingView {
 
   draw() {
     const t = theme();
+    if (this.delegation) return this.delegation.draw(t);
     if (props()?.awayMenu) return this.awayMenuView(t);
     if (props()?.menu) return this.menuView(t);
     if (props()?.railMenu) return this.railMenuView(t);
