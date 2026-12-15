@@ -23,6 +23,12 @@ in version.json, which the stable updater offers. Versions follow
 [Keep a Changelog](https://keepachangelog.com). `npm run check:version` checks
 the branch's rules.
 
+## [Unreleased]
+
+### Added
+
+- Delegate a task from an agent’s sidebar menu. Start a Herdr child in the same checkout or a separate worktree on the project’s computer. Record and review its result from Send or the project’s Delegated tasks menu.
+
 ## [4.5.2] - 2026-12-12
 
 ### Changed

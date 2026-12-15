@@ -3,6 +3,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Pin to the top |  | ",
       " | Mark unread |  | ",
@@ -20,6 +21,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Pin to the top |  | ",
       " | Mark unread |  | ",
@@ -63,6 +65,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Unpin |  | ",
       " | Mark unread |  | ",
@@ -80,6 +83,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Pin to the top |  | ",
       "undo | Bring back |  | ",
@@ -98,6 +102,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Pin to the top |  | ",
       " | Mark unread |  | ",
@@ -115,6 +120,7 @@
     [
       " | checkout |  | ",
       "chevron-right | Open |  | ",
+      "git-branch | Delegate a task… |  | ",
       " | Rename… |  | ",
       "pin | Pin to the top |  | ",
       "check | Settle |  | ",
@@ -135,6 +141,7 @@
       " | New conversation… |  | ",
       "git-branch | New in a worktree… |  | ",
       "clock | Schedule… |  | ",
+      "file | Delegated tasks… |  | ",
       " | Worktrees |  | ",
       "git-branch | checkout-v2 | kansō | ",
       "git-branch | cart-retry | ~/acme-shop-cart | ",
@@ -153,6 +160,7 @@
       " | New conversation… |  | ",
       "git-branch | New in a worktree… |  | ",
       "clock | Schedule… |  | ",
+      "file | Delegated tasks… |  | ",
       " | Worktrees |  | ",
       "git-branch | checkout-v2 | kansō | ",
       "git-branch | cart-retry | ~/acme-shop-cart | ",
@@ -173,6 +181,7 @@
       " | New conversation… |  | ",
       "git-branch | New in a worktree… |  | ",
       "clock | Schedule… |  | ",
+      "file | Delegated tasks… |  | ",
       " | Worktrees |  | ",
       "git-branch | checkout-v2 | kansō | ",
       "git-branch | cart-retry | ~/acme-shop-cart | ",
@@ -196,6 +205,7 @@
       " | New conversation… |  | ",
       "git-branch | New in a worktree… |  | ",
       "clock | Schedule… |  | ",
+      "file | Delegated tasks… |  | ",
       " | Worktrees |  | ",
       "git-branch | checkout-v2 | kansō | ",
       "git-branch | cart-retry | ~/acme-shop-cart | ",
@@ -212,6 +222,7 @@
   "missing": [
     [
       " | acme-shop |  | ",
+      "file | Delegated tasks… |  | ",
       " | Worktrees |  | ",
       "git-branch | checkout-v2 | kansō | ",
       "git-branch | cart-retry | ~/acme-shop-cart | ",

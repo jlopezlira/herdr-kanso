@@ -103,6 +103,11 @@ On Windows, merge `kanso/keys.windows.json` into your Herdr keys instead of
   in Tasks turns it on, and Claude Code, Codex and Pi write their plan step by
   step, each with a line on what it changes, then mark the step they are on and
   each one they finish. It follows the project on whichever computer holds it.
+- **Delegate a task.** Open an agent’s sidebar menu and choose **Delegate a task**.
+  Give an installed agent a brief and choose the current checkout or a separate
+  worktree. The child appears under its parent, and its approvals show in
+  **Needs you**. Open **Send** from the child to record a result, then use the
+  project’s **Delegated tasks** to review it, accept it or request changes.
 - **While you are away.** An agent stopped by its plan limit can resume on its
   own when the limit resets. Schedule… in a project's menu starts an agent with a prompt at
   a time you choose, and New agent in a worktree gives one task to several
@@ -233,6 +238,8 @@ the stable `vX.Y.Z`. Docs do not bump the version. How to work on it:
 [kanso/RECIPE.md](kanso/RECIPE.md).
 
 ## Credits and license
+
+[T3 Code](https://github.com/pingdotgg/t3code) informed the task and result workflow.
 
 The idea of a simulator panel beside the agent came from herdr-sim by Robert Soriano.
 The idea of a panel with each plan's limits came from the Agents panel of Omarchy.

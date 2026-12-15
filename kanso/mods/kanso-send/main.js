@@ -1,12 +1,13 @@
 // Send to an agent, by jlopezlira (https://github.com/jlopezlira/herdr-kanso). Apache-2.0.
 // props.pane: the pane whose work the draft is about.
 import { View } from "gpui-kit";
-import { panes, spaces, terminals, machines, shared, setShared, run, props, closeOverlay, theme } from "herdr";
+import { panes, spaces, terminals, machines, shared, setShared, run, props, closeOverlay, openOverlay, theme } from "herdr";
 import { givenNames, nameOf } from "./marks.js";
-import { deliver, sendKey, waitingNote, NOT_CONFIRMED, MAY_HAVE_ARRIVED } from "./deliver.js";
+import { deliver, machineOf, sendKey, waitingNote, NOT_CONFIRMED, MAY_HAVE_ARRIVED } from "./deliver.js";
 import { sendState, targetsOf } from "./send-model.js";
 import { shortFolder } from "./folder.js";
-import { tokens } from "./ui.js";
+import { DIALOG, tokens } from "./ui.js";
+import { button } from "./ui-button.js";
 import { dialog } from "./ui-dialog.js";
 import { field, TextField } from "./ui-field.js";
 import { row, stack, emptyState } from "./kit.js";
@@ -134,6 +135,13 @@ export default class Send extends View {
     const rows = state.groups.flatMap((g) => [head(g), ...g.agents.map(agent)]);
     const empty = { unknown: UNSEEN, "no match": "No agent or project by that name.", none: "No other agent is running." }[state.empty];
     const close = () => closeOverlay(p.overlay);
+    const address = this.from?.terminal;
+    const delegation = address && terminals().find((term) => term.address === address)?.labels?.["kanso.delegation"];
+    const result = () => {
+      openOverlay({ mod: "kanso-spaces", kind: "dialog", width: DIALOG.wide,
+        props: { delegation: { mode: "result", id: delegation, machine: machineOf(address) } } });
+      close();
+    };
     return dialog("kanso-send", c, {
       title: "Send to an agent", scope: from,
       body: [
@@ -141,6 +149,7 @@ export default class Send extends View {
         !state.empty ? stack({ variant: "dialog list", scroll: true }, rows)("send-list", c)
           : emptyState({ text: empty, action: state.empty === "no match" ? "" : START })("send-list", c, { onClick: () => run("kanso-spaces.start") }),
         field("send-message", this.box, c, { label: "Message" }),
+        delegation ? button("send-delegation-result", "Record delegated result…", result, c, { kind: "tonal", disabled: this.sending || Boolean(this.held) }) : null,
       ],
       notes: [{ text: this.error ?? this.note ?? "Pasted into its terminal and sent with Enter, as if you typed it there.", tone: this.error ? "error" : "dim" },
         ...(rows.length && !state.complete ? [{ text: UNSEEN, tone: "dim" }] : [])],

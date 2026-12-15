@@ -97,6 +97,9 @@ export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sleep_jobs(id TEXT PRIMARY KEY, state TEXT NOT NULL, request TEXT NOT NULL, result TEXT, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS delegations(id TEXT PRIMARY KEY, project TEXT NOT NULL, parent TEXT NOT NULL, parent_created INTEGER NOT NULL, child TEXT, state TEXT NOT NULL,
+  task TEXT NOT NULL, agent TEXT NOT NULL, result TEXT, reference TEXT, detail TEXT, revision INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS delegations_project ON delegations(project, updated);
 CREATE UNIQUE INDEX IF NOT EXISTS sleep_one_worker ON sleep_jobs(state) WHERE state='claimed';
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY, name TEXT, title TEXT, said INTEGER, program TEXT, cwd TEXT, space_id TEXT, tab_id TEXT, pos INTEGER,
   terminal TEXT, status TEXT NOT NULL DEFAULT 'unknown', since INTEGER, seen INTEGER NOT NULL, project TEXT, project_at INTEGER);

@@ -188,9 +188,9 @@ const keyboard = async () => {
 
 const PIECE = (named) => [named ? `Hide “${named}”` : "Hide this", "Settings for this…"];
 const SUBMENU = "›";
-const SESSION_ROWS = ({ pin = "Pin to the top", shelf = [], wake = ["Snooze", SUBMENU], close = "Close agent" } = {}) => ["checkout", "Open", "Rename…", pin, ...shelf, "Mark unread", ...wake,
+const SESSION_ROWS = ({ pin = "Pin to the top", shelf = [], wake = ["Snooze", SUBMENU], close = "Close agent" } = {}) => ["checkout", "Open", "Delegate a task…", "Rename…", pin, ...shelf, "Mark unread", ...wake,
   "Move to project", SUBMENU, "Copy", SUBMENU, "Sleep this agent…", "Sleep this tab…", close, ...PIECE("What each agent is on")];
-const PROJECT_HEAD = ["acme-shop", "New conversation…", "New in a worktree…", "Schedule…", "Worktrees", "checkout-v2", "kansō", "cart-retry", "~/acme-shop-cart", "Rename…", "Sleep this tab…", "Sleep the project…", "Project options…"];
+const PROJECT_HEAD = ["acme-shop", "New conversation…", "New in a worktree…", "Schedule…", "Delegated tasks…", "Worktrees", "checkout-v2", "kansō", "cart-retry", "~/acme-shop-cart", "Rename…", "Sleep this tab…", "Sleep the project…", "Project options…"];
 const PROJECT_ROWS = ({ head = PROJECT_HEAD, extra = [], remove = "Remove project" } = {}) => [...head, ...extra, remove, ...PIECE("Branch, ahead, behind")];
 const COMPUTER_ROWS = (...phase) => ["devbox", "Rename…", ...phase, "Add computer…", ...PIECE("Computers")];
 const PANE_ROWS = (title, pin, agentRows, back = []) => [title, "Copy", "Cut", "Paste", "Split right", "⌘D", "Split down", "⇧⌘D", "Split left", "⌥⇧⌘D", "Wider or narrower", "⇧⌘↩", pin, "⌥⌘P",

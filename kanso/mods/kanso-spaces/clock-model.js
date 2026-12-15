@@ -56,9 +56,9 @@ export function resumeWaiter({ platform, address, until, token, command = "", gr
   return waiter(platform, RESUME_SH, () => resumePs(at, address, token, command), [at, address, token, command]);
 }
 
-export function runArgs({ cwd, space, on = null, id = null, name = null, tab = null }) {
+export function runArgs({ cwd, space, on = null, id = null, name = null, tab = null, parent = null, labels = [] }) {
   return [
-    "run", "--bg", "--no-parent", "--outlive-parent",
+    "run", "--bg", ...(parent ? ["--parent", parent] : ["--no-parent"]), "--outlive-parent",
     ...(on ? ["--on", on] : []),
     "--cwd", cwd,
     "--label", `herdr.space=${localId(space)}`,
@@ -66,6 +66,7 @@ export function runArgs({ cwd, space, on = null, id = null, name = null, tab = n
     "--label", "herdr.seen=0",
     ...(id ? ["--label", `${RUN_LABEL}=${id}`] : []),
     ...(name ? ["--label", `kanso.name=${name}`] : []),
+    ...labels.flatMap((label) => ["--label", label]),
     "--",
   ];
 }
