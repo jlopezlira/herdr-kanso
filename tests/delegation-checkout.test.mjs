@@ -52,11 +52,15 @@ async function fixture(dir, cwd, foreground, machine = null) {
   return { launch, arg, calls, commands, saved: () => delegatedTask(db, id) };
 }
 
-test("a delegated agent starts in the parent's current checkout", async (t) => {
+async function movingParent(t) {
   const dir = await temporary(t);
   const original = join(dir, "original");
   const current = join(dir, "current");
-  const { launch, arg, saved } = await fixture(dir, original, current);
+  return { ...await fixture(dir, original, current), original, current };
+}
+
+test("a delegated agent starts in the parent's current checkout", async (t) => {
+  const { current, launch, arg, saved } = await movingParent(t);
   await launch(current);
   assert.equal(arg("--cwd"), current);
   assert.equal((await saved()).state, "active");
@@ -75,9 +79,7 @@ test("a separate worktree starts from the selected base in the parent's current 
 });
 
 test("a moved parent refuses a stale dialog before creating a worktree or launching", async (t) => {
-  const dir = await temporary(t);
-  const original = join(dir, "original");
-  const { launch, calls, commands, saved } = await fixture(dir, original, join(dir, "current"));
+  const { original, launch, calls, commands, saved } = await movingParent(t);
   await assert.rejects(launch(original, "HEAD"), /parent agent changed folders/i);
   assert.deepEqual(calls, [["get", "--json", "t1"]]);
   assert.deepEqual(commands, []);
