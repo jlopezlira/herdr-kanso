@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { clone, databaseTimer, exec, load, success, temporary } from "./helpers.mjs";
+import { clone, databaseTimer, exec, failure, load, success, temporary } from "./helpers.mjs";
 
 const path = (name) => `kanso-spaces/${name}.js`;
 const model = ["delegationArgs", "launchReply", "parentOfDelegation", "delegationStatus"];
-const store = ["delegatedTask", "delegatedTasks", "reserveDelegation", "recordLaunch", "recordResult", "reviewResult"];
+const store = ["delegatedTask", "delegatedTasks", "reserveDelegation", "recordLaunch", "recordResult", "acceptResult", "claimDelivery", "finishDelivery"];
 const request = { id: "task1", project: "/project", parent: "t1", parentCreated: 42, task: "Check Git's layout\nReturn a diff.", agent: "Codex" };
 const term = (machine = "peer") => ({
   address: machine ? `${machine}/t2` : "t2", parent: machine ? `${machine}/t1` : "t1", state: "live",
@@ -72,11 +72,10 @@ test("a lost launch reply reconciles one labeled child after the link comes back
   assert.equal(await data.reserveDelegation(db(), request), false);
   await data.recordLaunch(saved, request.id, { state: "unconfirmed" });
   let task = await data.delegatedTask(db(), request.id);
-  await checkDelegation(databaseTimer, saved, task, "peer");
-  assert.equal((await data.delegatedTask(db(), request.id)).state, "unconfirmed");
-  connected = true; ambiguous = true;
-  await checkDelegation(databaseTimer, saved, task, "peer");
-  assert.equal((await data.delegatedTask(db(), request.id)).state, "unconfirmed");
+  for ([connected, ambiguous] of [[false, false], [true, true]]) {
+    await checkDelegation(databaseTimer, saved, task, "peer");
+    assert.equal((await data.delegatedTask(db(), request.id)).state, "unconfirmed");
+  }
   ambiguous = false;
   await checkDelegation(databaseTimer, saved, task, "peer");
   task = await data.delegatedTask(db(), request.id);
@@ -95,14 +94,97 @@ test("review survives reopening and a stale review cannot accept a newer result"
   task = await data.delegatedTask(db(), request.id);
   assert.equal(task.state, "review");
   assert.equal(task.reference, "kanso/first");
-  assert.ok(await data.reviewResult(db(), task, "changes", 4));
+  const claim = await data.claimDelivery(db(), task, "changes");
+  assert.ok(await data.finishDelivery(db(), claim, true));
   const changes = await data.delegatedTask(db(), request.id);
   assert.ok(await data.recordResult(db(), changes, { result: "Two files changed.", reference: "kanso/second" }, 5));
-  assert.equal(await data.reviewResult(db(), task, "accepted", 6), false);
+  assert.equal(await data.acceptResult(db(), task, 6), false);
   const [latest] = await data.delegatedTasks(db(), request.project);
   assert.equal(latest.state, "review");
   assert.equal(latest.task, request.task);
   assert.equal(latest.reference, "kanso/second");
-  assert.ok(await data.reviewResult(db(), latest, "accepted", 7));
+  assert.ok(await data.acceptResult(db(), latest, 7));
   assert.equal((await data.delegatedTask(db(), request.id)).state, "accepted");
+});
+
+async function reviewDialogs(t, send) {
+  const child = { ...term(null), status: { state: "idle" } };
+  const { db, data, context } = await database(t, {
+    terminals: () => [], machines: () => [],
+    hc: async ([command, address, message]) => {
+      if (command === "get") return answer(child);
+      if (command === "send") {
+        assert.equal(address, child.address);
+        return send(message);
+      }
+      return success("");
+    },
+  });
+  const { DelegationDialog } = await load(path("delegation-dialog"), ["DelegationDialog"], context);
+  await data.reserveDelegation(db(), request);
+  await data.recordLaunch(db(), request.id, { state: "active", child: child.address });
+  const latest = () => data.delegatedTask(db(), request.id);
+  await data.recordResult(db(), await latest(), { result: "Initial result", reference: "README.md" });
+  const task = await latest();
+  const open = (text) => {
+    const dialog = Object.assign(Object.create(DelegationDialog.prototype), {
+      task, db: db(), machine: null, edit: "changes", message: { value: () => text },
+    });
+    let done;
+    const cx = { timer: databaseTimer, notify() {}, spawn(action) { done = action(cx); } };
+    return { dialog, send() { dialog.send(cx); return done; }, accept() { dialog.accept(cx); return done; } };
+  };
+  return { db, data, latest, open };
+}
+
+test("two windows cannot send corrections for the same result or accept it during delivery", async (t) => {
+  const messages = [];
+  let entered, release;
+  const started = new Promise((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  const { latest, open } = await reviewDialogs(t, async (message) => {
+    messages.push(message);
+    if (message === "First correction") { entered(); await held; }
+    return success("");
+  });
+  const first = open("First correction");
+  const send = first.send();
+  try {
+    await started;
+    const racing = open("Second correction"), reviewer = open("");
+    await Promise.all([racing.send(), reviewer.accept()]);
+    assert.deepEqual(messages, ["First correction"]);
+    assert.match(racing.dialog.error, /task changed/i);
+    assert.match(reviewer.dialog.error, /task changed/i);
+    assert.equal((await latest()).state, "sending-changes");
+  } finally { release(); await send; }
+  assert.equal((await latest()).state, "changes");
+});
+
+test("a refused send frees the review and uncertainty survives reopening until explicitly resolved", async (t) => {
+  let kind = "blocked";
+  const { db, data, latest, open } = await reviewDialogs(t, async () => failure(JSON.stringify({ error: { kind } })));
+  const refused = open("Check the spelling");
+  await refused.send();
+  const review = await latest();
+  assert.equal(review.state, "review");
+  assert.match(refused.dialog.error, /blocked/);
+
+  kind = "unavailable";
+  const unsure = open("Check the spelling");
+  unsure.dialog.task = review;
+  await unsure.send();
+  const sending = await latest();
+  assert.match(unsure.dialog.error, /delivery was not confirmed/i);
+  assert.equal(sending.state, "sending-changes");
+  assert.equal(sending.delivery_waiting, 1);
+  assert.equal(await data.finishDelivery(db(), sending, false, true), false);
+  await db().run("UPDATE delegations SET updated=0;");
+  const interrupted = await latest();
+  assert.equal(interrupted.delivery_waiting, 0);
+  assert.equal(await data.finishDelivery(db(), interrupted, true, true), true);
+  const result = await latest();
+  assert.equal(result.state, "changes");
+  assert.equal(result.result, "Initial result");
+  assert.equal(result.reference, "README.md");
 });

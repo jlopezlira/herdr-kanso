@@ -9,9 +9,9 @@ import { row, stack } from "./kit.js";
 import { classify, deliver, MAY_HAVE_ARRIVED, reachable, sendKey, waitingNote } from "./deliver.js";
 import { afterMount } from "./pure.js";
 import { newId } from "./kdb.js";
-import { belongsToDelegation, delegationStatus, delegationTitle } from "./delegation-model.js";
+import { belongsToDelegation, delegationStatus, delegationTitle, deliveryOf, deliveryRefused } from "./delegation-model.js";
 import { checkDelegation, delegatedTerminal, delegationAgents, delegationDb, delegationParent, showDelegationReview, startDelegation } from "./delegation-launch.js";
-import { delegatedTask, delegatedTasks, recordResult, reviewResult } from "./delegation-store.js";
+import { acceptResult, claimDelivery, delegatedTask, delegatedTasks, finishDelivery, recordResult } from "./delegation-store.js";
 
 export const openDelegation = (options) => openOverlay({ mod: "kanso-spaces", kind: "dialog", width: DIALOG.wide, props: { delegation: options } });
 const pending = (task) => ["launching", "unconfirmed"].includes(task.state);
@@ -105,12 +105,12 @@ export class DelegationDialog {
     return snapshot.find((terminal) => belongsToDelegation(terminal, task, this.machine)) ?? null;
   }
 
-  focusChild(cx) {
-    this.work(cx, "Finding the delegated agent…", async (cx) => {
-      const child = await delegatedTerminal(cx.timer, this.task, this.machine);
-      if (child?.state !== "live") throw new Error("The delegated agent is no longer available.");
+  focusAgent(cx, parent = false) {
+    this.work(cx, "Finding the agent…", async (cx) => {
+      const terminal = await (parent ? delegationParent : delegatedTerminal)(cx.timer, this.task, this.machine);
+      if (terminal?.state !== "live") throw new Error("The agent is no longer available.");
       close();
-      run("agent.focus", { terminal: child.address });
+      run("agent.focus", { terminal: terminal.address });
     });
   }
 
@@ -128,20 +128,22 @@ export class DelegationDialog {
     if (!result || !reference) return;
     this.work(cx, "Saving the result…", async (cx) => {
       const task = this.task;
-      const saved = await recordResult(await this.database(cx), task, { result, reference });
-      await this.readTask(cx, task.id);
-      if (!saved) throw new Error("This task changed. Review the latest result.");
+      await this.refreshResult(cx, task.id, recordResult(await this.database(cx), task, { result, reference }));
     });
   }
 
   accept(cx) {
     this.work(cx, "Accepting the result…", async (cx) => {
       const task = this.task;
-      const saved = await reviewResult(await this.database(cx), task, "accepted");
-      await this.readTask(cx, task.id);
-      if (!saved) throw new Error("This task changed. Review the latest result.");
-      await showDelegationReview(cx.timer, this.task, this.machine);
+      await this.refreshResult(cx, task.id, acceptResult(await this.database(cx), task), true);
     });
+  }
+
+  async refreshResult(cx, id, write, updateBadge = false) {
+    const saved = await write;
+    await this.readTask(cx, id);
+    if (!saved) throw new Error("This task changed. Review its current state.");
+    if (updateBadge) await showDelegationReview(cx.timer, this.task, this.machine);
   }
 
   compose(cx, edit) {
@@ -160,11 +162,6 @@ export class DelegationDialog {
     if (!message) return;
     this.work(cx, "Sending…", async (cx) => {
       const task = this.task, edit = this.edit, db = await this.database(cx);
-      const current = await delegatedTask(db, task.id);
-      if (current?.revision !== task.revision) {
-        await this.readTask(cx, task.id);
-        throw new Error("This task changed. Review the latest result before sending.");
-      }
       const terminal = edit === "return"
         ? await delegationParent(cx.timer, task, this.machine)
         : await delegatedTerminal(cx.timer, task, this.machine);
@@ -173,15 +170,23 @@ export class DelegationDialog {
       const recipient = classify([snapshot, { ...terminal, status: statusOf(terminal) }], { reachable: reachable(terminal.address, machines()) });
       if (recipient === "waiting") throw new Error(waitingNote([edit === "return" ? "The parent agent" : task.agent]));
       if (recipient !== "ready") throw new Error("The recipient is no longer available as an agent.");
+      const claim = await claimDelivery(db, task, edit);
+      if (!claim) return this.refreshResult(cx, task.id, false);
+      this.task = { ...task, ...claim, delivery_waiting: true };
+      this.edit = null;
       const reply = await deliver(cx.timer, terminal.address, message, "you");
-      if (reply.unconfirmed) throw new Error(`Delivery was not confirmed. Check the conversation because ${MAY_HAVE_ARRIVED}.`);
-      if (reply.code !== 0) throw new Error(String(reply.stderr || reply.stdout || "The message could not be sent.").trim());
-      const next = edit === "changes" ? "changes" : edit === "brief" ? "active" : null;
-      const saved = next ? await reviewResult(db, task, next) : true;
-      await this.readTask(cx, task.id);
-      if (!saved) throw new Error("The message was sent. The task changed while it was being delivered.");
-      if (next === "changes") await showDelegationReview(cx.timer, this.task, this.machine);
+      const sent = reply.code === 0;
+      if (!sent && !deliveryRefused(reply)) throw new Error(`Delivery was not confirmed. Check the conversation because ${MAY_HAVE_ARRIVED}.`);
+      await this.refreshResult(cx, task.id, finishDelivery(db, claim, sent), sent && edit === "changes");
+      if (!sent) throw new Error(String(reply.stderr || reply.stdout || "The message could not be sent.").trim());
       this.notice = edit === "return" ? "Result sent to the parent agent." : edit === "changes" ? "Changes requested." : "Task sent.";
+    });
+  }
+
+  confirmDelivery(cx, sent) {
+    this.work(cx, "Saving the delivery status…", async (cx) => {
+      const task = this.task;
+      await this.refreshResult(cx, task.id, finishDelivery(await this.database(cx), task, sent, true), true);
     });
   }
 
@@ -241,6 +246,7 @@ export class DelegationDialog {
       onPrimary: (cx) => this.work(cx, "Reading the task…", (cx) => this.readTask(cx, this.id, true, this.options.mode === "result")),
     };
     const terminal = this.terminal() ?? this.finished, live = terminal?.state === "live";
+    const delivery = deliveryOf(task);
     const scope = [task.agent, delegationStatus(task, terminal)].join(" · ");
     const title = delegationTitle(task.task);
     if (this.edit === "result") return {
@@ -254,23 +260,30 @@ export class DelegationDialog {
       scope: title, body: [field("delegate-message", this.message, c, { label: "Message" })],
       primary: "Send", onPrimary: (cx) => this.send(cx), enabled: Boolean(this.message.value().trim()),
     };
+    const deliveryHint = task.delivery_waiting
+      ? "Check again shortly for the delivery status."
+      : "Check the conversation, then confirm whether the message arrived.";
+    const primary = delivery ? (task.delivery_waiting ? null : "Mark as delivered") : task.state === "review" ? "Accept result" : null;
     return {
-      title, scope, hint: task.detail,
+      title, scope, hint: delivery ? deliveryHint : task.detail,
       body: [
         task.task !== title && labelled("Task", line(task.task, c), c),
         task.result && labelled("Result", line(task.result, c), c),
         task.reference && labelled("Path, branch, or diff", line(task.reference, c), c),
         this.actions(c, [
-          live && ["open", "Open child", (cx) => this.focusChild(cx)],
+          live && ["open", "Open child", (cx) => this.focusAgent(cx)],
+          delivery?.action === "return" && ["parent", "Open parent", (cx) => this.focusAgent(cx, true)],
           task.reference && ["copy", "Copy reference", (cx) => cx.write_to_clipboard(task.reference)],
           pending(task) && ["check", "Check launch", (cx) => this.work(cx, "Looking for the original agent…", (cx) => this.readTask(cx, task.id, true))],
+          delivery && task.delivery_waiting && ["check-delivery", "Check delivery", (cx) => this.work(cx, "Checking delivery…", (cx) => this.readTask(cx, task.id))],
+          delivery && !task.delivery_waiting && ["unsent", "Mark as unsent", (cx) => this.confirmDelivery(cx, false)],
           task.state === "needs-task" && live && ["brief", "Send task", (cx) => this.compose(cx, "brief")],
           ["active", "review", "changes", "needs-task"].includes(task.state) && ["result", task.state === "review" ? "Edit result" : "Record result", (cx) => this.editResult(cx)],
           task.state === "review" && ["return", "Send result to parent", (cx) => this.compose(cx, "return")],
           task.state === "review" && live && ["changes", "Request changes", (cx) => this.compose(cx, "changes")],
         ]),
       ],
-      primary: task.state === "review" ? "Accept result" : null, enabled: true, onPrimary: (cx) => this.accept(cx),
+      primary, enabled: true, onPrimary: (cx) => delivery ? this.confirmDelivery(cx, true) : this.accept(cx),
     };
   }
 

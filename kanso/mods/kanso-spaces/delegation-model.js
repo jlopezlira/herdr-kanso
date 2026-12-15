@@ -6,6 +6,23 @@ export const DELEGATION_LABEL = "kanso.delegation";
 export const DELEGATION_TASK = "kanso.delegation.task";
 export const DELEGATION_REVIEW = "kanso.delegation.review";
 
+const DELIVERIES = [
+  { action: "return", state: "sending-return", before: "review", after: "review" },
+  { action: "changes", state: "sending-changes", before: "review", after: "changes" },
+  { action: "brief", state: "sending-brief", before: "needs-task", after: "active" },
+];
+
+export const deliveryFor = (action) => DELIVERIES.find((delivery) => delivery.action === action);
+export const deliveryOf = (task) => DELIVERIES.find((delivery) => delivery.state === task.state);
+
+export function deliveryRefused(reply) {
+  if (reply.unconfirmed) return false;
+  const output = reply.stderr || reply.stdout || "";
+  const kind = parseOr(output, null)?.error?.kind;
+  return ["not_found", "machine_unknown", "finished", "blocked", "status_mismatch", "invalid_params", "config"].includes(kind)
+    || /^cannot run /.test(output);
+}
+
 export function delegationTitle(task) {
   return String(task ?? "").trim().split(/\r?\n/)[0].slice(0, 100);
 }
@@ -53,6 +70,7 @@ export function delegationCandidates(list, task, machine) {
 }
 
 export function delegationStatus(task, terminal) {
+  if (deliveryOf(task)) return task.delivery_waiting ? "Sending" : "Confirm delivery";
   if (task.state === "review") return "Ready for review";
   if (task.state === "accepted") return "Accepted";
   if (task.state === "changes") return "Changes requested";

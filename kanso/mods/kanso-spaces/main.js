@@ -3406,7 +3406,7 @@ export default class Spaces extends RetryingView {
     const others = spaces().filter((w) => !w.machine && w.id !== shownIn);
     const name = this.subjectOf(m, l, a, title);
     const place = sp ? placeOfSpace(sp) : null;
-    const cwd = p?.cwd || k?.cwd;
+    const cwd = p?.cwd || k?.foreground?.cwd || k?.cwd;
     const into = (sub) => () => { this.sub = sub; this.menuAt = -1; };
     // A picker is its own Menu, named for what it acts on; Escape returns to the first.
     if (this.sub === "snooze") return this.popup(t, `Snooze ${name}`, this.actions(item, snoozePresets(now).map((x) => ({ act: "snooze-until", of: [x.label], does: () => label(m.address, SNOOZE_LABEL, x.until), hint: x.when }))));

@@ -1,7 +1,13 @@
 import { q } from "./kdb.js";
+import { deliveryFor, deliveryOf } from "./delegation-model.js";
+
+const hostNow = "(CAST(strftime('%s','now') AS INTEGER) * 1000)";
+const DELIVERY_HOLD_MS = 90_000;
+const deliveryWait = `updated > ${hostNow} - ${DELIVERY_HOLD_MS}`;
+const tasks = `SELECT *, (state LIKE 'sending-%' AND ${deliveryWait}) AS delivery_waiting FROM delegations`;
 
 export async function delegatedTask(db, id) {
-  const [task] = await db.read(`SELECT * FROM delegations WHERE id=${q(id)};`);
+  const [task] = await db.read(`${tasks} WHERE id=${q(id)};`);
   return task ?? null;
 }
 
@@ -9,7 +15,7 @@ export function delegatedTasks(db, project, before = null) {
   const next = before
     ? `AND (updated < ${q(before.updated)} OR updated = ${q(before.updated)} AND id < ${q(before.id)})`
     : "";
-  return db.read(`SELECT * FROM delegations WHERE project=${q(project)} ${next} ORDER BY updated DESC, id DESC LIMIT 9;`);
+  return db.read(`${tasks} WHERE project=${q(project)} ${next} ORDER BY updated DESC, id DESC LIMIT 9;`);
 }
 
 export function reserveDelegation(db, { id, project, parent, parentCreated, task, agent }, now = Date.now()) {
@@ -30,9 +36,25 @@ export function recordResult(db, task, { result, reference }, now = Date.now()) 
     AND state IN ('active', 'review', 'changes', 'needs-task') RETURNING id;`);
 }
 
-export function reviewResult(db, task, state, now = Date.now()) {
-  if (!["accepted", "changes", "active"].includes(state)) return false;
-  const previous = state === "active" ? "needs-task" : "review";
-  return db.held(`UPDATE delegations SET state=${q(state)}, detail=NULL, revision=revision+1, updated=${q(now)}
-    WHERE id=${q(task.id)} AND state=${q(previous)} AND revision=${q(task.revision)} RETURNING id;`);
+export function acceptResult(db, task, now = Date.now()) {
+  return db.held(`UPDATE delegations SET state='accepted', detail=NULL, revision=revision+1, updated=${q(now)}
+    WHERE id=${q(task.id)} AND state='review' AND revision=${q(task.revision)} RETURNING id;`);
+}
+
+export async function claimDelivery(db, task, action) {
+  const delivery = deliveryFor(action);
+  if (!delivery) return null;
+  const [claim] = await db.run(`UPDATE delegations SET state=${q(delivery.state)}, revision=revision+1, updated=${hostNow}
+    WHERE id=${q(task.id)} AND state=${q(delivery.before)} AND revision=${q(task.revision)} RETURNING id, state, revision;`);
+  return claim ?? null;
+}
+
+export function finishDelivery(db, claim, delivered, recover = false) {
+  const delivery = deliveryOf(claim);
+  if (!delivery) return false;
+  const state = delivered ? delivery.after : delivery.before;
+  const detail = state === delivery.before ? "detail" : "NULL";
+  return db.held(`UPDATE delegations SET state=${q(state)}, detail=${detail}, revision=revision+1, updated=${hostNow}
+    WHERE id=${q(claim.id)} AND state=${q(claim.state)} AND revision=${q(claim.revision)}
+    ${recover ? `AND NOT (${deliveryWait})` : ""} RETURNING id;`);
 }

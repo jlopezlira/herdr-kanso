@@ -1,6 +1,7 @@
 import { hc, knownAgents } from "herdr";
 import { Kdb, kdbOn, localAddress, seenAddress, worktreeBase } from "./kdb.js";
 import { platformOf } from "./platform-host.js";
+import { folderKey, pathApi } from "./platform-paths.js";
 import { viewerFor } from "./platform-viewer.js";
 import { addWorktree } from "./projects.js";
 import { agentLaunch } from "./clock-model.js";
@@ -26,30 +27,35 @@ export async function delegationParent(timer, task, machine) {
   return parentOfDelegation(terminal, task, machine) ? terminal : null;
 }
 
-async function launchArguments(timer, original, record, { place, address, task, agent, from }) {
+async function launchArguments(timer, record, { place, address, task, agent, from, cwd, platform }) {
   const machine = place.machine || null;
-  const [platform, view] = await Promise.all([platformOf(machine), viewerFor(machine)]);
+  const view = await viewerFor(machine);
   const made = from
-    ? await addWorktree({ folder: original.cwd, machine, branch: `kanso/delegate-${record.id}`, base: worktreeBase(machine), from })
+    ? await addWorktree({ folder: cwd, machine, branch: `kanso/delegate-${record.id}`, base: worktreeBase(machine), from })
     : null;
   if (made?.error) throw new Error(made.error);
   if (!await delegationParent(timer, record, machine)) throw new Error("The parent agent is no longer running.");
   const argv = agentLaunch(platform, view(agent.run), task.startsWith("-") ? `Task\n\n${task}` : task);
-  return delegationArgs({ address, machine, space: place.space, cwd: made?.path ?? original.cwd, id: record.id, name: agent.name, task, argv });
+  return delegationArgs({ address, machine, space: place.space, cwd: made?.path ?? cwd, id: record.id, name: agent.name, task, argv });
 }
 
-export async function startDelegation(timer, db, { id, place, address, task, agent, from }) {
+export async function startDelegation(timer, db, { id, place, address, task, agent, from, cwd }) {
   const machine = place.machine || null;
   const parent = localAddress(address, machine);
   const original = await delegationTerminal(timer, address);
-  if (!parent || original?.address !== address || original.state !== "live" || original.created_ms == null || !original.cwd) {
+  const checkout = original?.foreground?.cwd || original?.cwd;
+  if (!parent || original?.address !== address || original.state !== "live" || original.created_ms == null || !checkout) {
     throw new Error("The parent agent is no longer available in this project.");
   }
+  const platform = await platformOf(machine);
+  const paths = pathApi(platform);
+  const key = (path) => folderKey(paths.normalize(path), platform);
+  if (!cwd || key(cwd) !== key(checkout)) throw new Error("The parent agent changed folders. Reopen Delegate a task to use its current checkout.");
   const saved = await reserveDelegation(db, { id, project: place.folder, parent, parentCreated: original.created_ms, task, agent: agent.name });
   if (!saved) return;
   const record = { id, parent, parent_created: original.created_ms };
   const fail = (detail) => recordLaunch(db, id, { state: "failed", detail });
-  const args = await launchArguments(timer, original, record, { place, address, task, agent, from }).catch(async (error) => {
+  const args = await launchArguments(timer, record, { place, address, task, agent, from, cwd: checkout, platform }).catch(async (error) => {
     await fail(String(error?.message ?? error));
     return null;
   });
